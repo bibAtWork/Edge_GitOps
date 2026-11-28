@@ -18,6 +18,10 @@ CAO 2.5.0, OpenCode 1.19.4, and Codex CLI 0.165.0 are pinned in
 [Dockerfile](Dockerfile). CAO runs
 as one non-root pod with a 2 GiB Longhorn state volume. It mounts the GitOps
 profile, flow, runbook and Python collector from a generated ConfigMap. The
+terminal transcript retention worker checks every ten minutes and trims any
+transcript above 16 MiB to its latest 2 MiB. Reports, handoffs, incident
+records and native learning state are not trimmed. This bounds runaway terminal
+output without changing the investigation record retained in those files.
 shared agent definitions in `profiles/` are rendered at startup with OpenCode
 and Codex overlays. CAO installs `screener-triage` and `screener-rca` for
 OpenCode, plus `screener-triage-codex` and `screener-rca-codex` for Codex.
