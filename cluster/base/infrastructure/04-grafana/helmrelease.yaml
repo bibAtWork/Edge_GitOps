@@ -6508,7 +6508,9 @@ spec:
                   severity: critical
                 notification_settings:
                   receiver: Telegram + CAO
-                  group_by: [alertname, application, dataset]
+                  # One notification carries all stale datasets while their
+                  # application/dataset labels remain on individual alerts.
+                  group_by: [alertname]
                   group_wait: 1m
                   group_interval: 10m
                   repeat_interval: 6h
