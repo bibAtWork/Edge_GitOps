@@ -27,6 +27,7 @@ configMapGenerator:
       - native_learning.py=runtime/native_learning.py
       - recovery.py=runtime/recovery.py
       - metrics.py=runtime/metrics.py
+      - terminal_log_retention.py=runtime/terminal_log_retention.py
       - crew_controller.py=runtime/crew_controller.py
       - screener_crew.py=runtime/screener_crew.py
       - infra_crew.py=runtime/infra_crew.py
