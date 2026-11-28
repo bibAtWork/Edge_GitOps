@@ -112,6 +112,16 @@ spec:
           containers:
             - name: cleanup
               image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+              # kuberlr resolves its config beneath HOME. The image's default
+              # /home/kuberlr is inaccessible to the restricted UID 65534.
+              env:
+                - name: HOME
+                  value: /tmp
+                - name: XDG_CONFIG_HOME
+                  value: /tmp/.config
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
               command:
                 - /bin/sh
                 - -c
@@ -131,3 +141,7 @@ spec:
                 capabilities:
                   drop:
                     - ALL
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi
