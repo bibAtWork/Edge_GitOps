@@ -1,10 +1,9 @@
-# Egress for the kubescape scan job's one outbound need.
+# Egress for the Kubescape scan's metric push and policy-bundle download.
 #
 # Cilium is default-deny in both directions, and this namespace previously had
-# only allow-intra-namespace-egress -- enough for a scan that talked to nothing
-# but the API server (exempt cluster-wide, see 10-network-policies/
-# default-deny.yaml) and threw its report away. Pushing a metric is the one new
-# outbound path.
+# only allow-intra-namespace-egress. The scanner also downloads its policy
+# bundle from GitHub releases; without this it falls back to an invalid cache
+# and fails before publishing any metric.
 #
 # Scoped to the backup.homelab/egress label rather than the whole namespace, as
 # the upgrade gate's policy is. The scan ServiceAccount holds a
@@ -13,9 +12,8 @@
 # most: it would turn a read-everything credential into a read-everything
 # credential with an exfiltration path.
 #
-# Note there is deliberately no `world` egress here. The scan runs with
-# --keep-local so it never submits results to the ARMO SaaS backend, and nothing
-# else in this job needs the internet.
+# The scan runs with --keep-local and can reach only the named GitHub release
+# and Sigstore trusted-root hosts, not ARMO SaaS or arbitrary destinations.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -29,9 +27,7 @@ spec:
     # The per-run metrics, so a failing control is visible as an alert rather
     # than only in a report someone has to go and read.
     #
-    # This is the job's ONLY outbound path. The report itself needs no egress
-    # at all: it goes to stdout and reaches VictoriaLogs through the normal pod
-    # log pipeline.
+    # The report goes to stdout and reaches VictoriaLogs through the pod logs.
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: monitoring
@@ -40,3 +36,35 @@ spec:
         - ports:
             - port: "8428"
               protocol: TCP
+    - toFQDNs:
+        - matchName: api.github.com
+        - matchName: github.com
+        - matchName: release-assets.githubusercontent.com
+        - matchName: objects.githubusercontent.com
+        - matchName: tuf-repo-cdn.sigstore.dev
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# L7 DNS is required for Cilium to populate the FQDN cache. The cluster-wide
+# L4 DNS allow excludes this namespace so it cannot bypass the DNS proxy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: kubescape-dns-egress
+  namespace: kubescape
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
