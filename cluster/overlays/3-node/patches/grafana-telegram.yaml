@@ -37,6 +37,7 @@ spec:
                 settings:
                   bottoken: $TELEGRAM_BOT_TOKEN
                   chatid: '-1004444712571' # trunk-ignore(yamllint/quoted-strings)
+                  parse_mode: None
 
           - orgId: 1
             name: Telegram CVE
@@ -71,6 +72,7 @@ spec:
                 settings:
                   bottoken: $TELEGRAM_BOT_TOKEN
                   chatid: '-1004444712571' # trunk-ignore(yamllint/quoted-strings)
+                  parse_mode: None
               - uid: cao-screener-webhook
                 type: webhook
                 disableResolveMessage: false
