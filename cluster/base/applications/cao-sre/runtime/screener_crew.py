@@ -1,4 +1,4 @@
-"""Durable CAO triage -> RCA workflow. The PR stage requires an operator."""
+"""Durable CAO triage -> RCA workflow."""
 
 import re
 import sys
@@ -52,8 +52,8 @@ step(
 checked_handoff(triage_path, incident_id, "triage")
 
 step(
-    "opencode_cli",
-    "screener-rca",
+    "codex",
+    "screener-rca-codex",
     f"Validate and investigate triage handoff {triage_path}. Recheck current state. "
     f"Write the RCA report and RCA handoff to {rca_path}. "
     "If evidence does not establish a root cause, say so. "
@@ -66,8 +66,8 @@ try:
     checked_handoff(rca_path, incident_id, "rca")
 except (OSError, ValueError) as exc:
     step(
-        "opencode_cli",
-        "screener-rca",
+        "codex",
+        "screener-rca-codex",
         f"The previous RCA turn ended without valid artifacts: {exc}. "
         f"Create /home/cao/reports/{incident_id}-rca.md and {rca_path} now. "
         "Write the version 1 JSON handoff with stage rca, status, summary, "
@@ -81,13 +81,13 @@ except (OSError, ValueError) as exc:
     checked_handoff(rca_path, incident_id, "rca")
 rca = checked_handoff(rca_path, incident_id, "rca")
 register(packet_path, rca_path, incident_id)
-report_outcome(incident_id, rca)
+report_outcome(incident_id, rca, agent_profile="screener-rca-codex")
 step(
     "opencode_cli",
     "retrospector",
     f"Review native CAO outcomes for session {incident_id}, workflow screener_crew, "
-    "agent screener-rca. Store at most one reusable, evidence-based lesson for "
-    "screener-rca if it changes future investigation methods; otherwise store none. "
+    "agent screener-rca-codex. Store at most one reusable, evidence-based lesson for "
+    "screener-rca-codex if it changes future investigation methods; otherwise store none. "
     "Do not claim that a proposed fix worked before later recovery observations. "
     "Do not read incident files, logs, secrets, or production resources.",
     recovery="idempotent",

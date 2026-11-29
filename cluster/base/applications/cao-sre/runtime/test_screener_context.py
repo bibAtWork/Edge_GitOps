@@ -255,7 +255,7 @@ class ScreenerSignalTests(unittest.TestCase):
             report_outcome(incident, handoff)
         posted = json.loads(opened.call_args_list[1].args[0].data)
         self.assertEqual(posted["session_name"], incident)
-        self.assertEqual(posted["agent_profile"], "screener-rca")
+        self.assertEqual(posted["agent_profile"], "screener-rca-codex")
         self.assertTrue(posted["success"])
         self.assertNotIn("sensitive", posted["friction_notes"])
         with patch("native_learning.urllib.request.urlopen", return_value=io.BytesIO(
