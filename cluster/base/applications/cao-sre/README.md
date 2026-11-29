@@ -3,7 +3,7 @@
 This PoC is independent of the existing `sre-agent` API, Holmes worker,
 proposer, dashboard, scan and namespace. It has its own `cao-sre` namespace,
 ServiceAccount, network policy, state volume and SOPS-encrypted GHCR pull
-Secret. The default OpenCode model is free and requires no model API key.
+Secret. The optional OpenCode model is free and requires no model API key.
 
 The encrypted GHCR pull Secret has a manual rotation owner. On a trusted admin
 machine with the cluster's offline age identity, use `sops set --value-stdin`
@@ -22,16 +22,15 @@ terminal transcript retention worker checks every ten minutes and trims any
 transcript above 16 MiB to its latest 2 MiB. Reports, handoffs, incident
 records and native learning state are not trimmed. This bounds runaway terminal
 output without changing the investigation record retained in those files.
-shared agent definitions in `profiles/` are rendered at startup with OpenCode
+Shared agent definitions in `profiles/` are rendered at startup with OpenCode
 and Codex overlays. CAO installs `screener-triage` and `screener-rca` for
 OpenCode, plus `screener-triage-codex` and `screener-rca-codex` for Codex.
 The scheduled monitor starts a durable crew workflow: Codex triage followed
 by Codex RCA. OpenCode RCA remains available for manual investigations; repeated
 scheduled OpenCode RCA runs exhausted the 20-minute workflow deadline. Both harness variants
-remain available for manual launches in the same UI. A PR member is available
-as a suspended one-shot Job template;
-it starts only when an operator supplies an actionable RCA and a scoped
-GitHub credential.
+remain available for manual launches in the same UI. The isolated PR member
+runs on a schedule for confirmed, completed RCAs using a scoped GitHub
+credential.
 OpenCode permits reading `/config` for the runbook and collector while denying
 edits there; other external directories still require approval.
 OpenCode's free model is hosted by OpenCode. The redacted incident packet and
@@ -95,7 +94,7 @@ sends one warning after 30 more minutes; CAO keeps its two-sample gate and
 episode deduplication to avoid duplicate investigations.
 
 The incident packet and handoff format use `schema_version: 1`. The RCA profile
-validates the triage handoff before use. A future PR member can consume an RCA
+validates the triage handoff before use. The PR member consumes an RCA
 handoff in a separate runtime with a scoped GitHub credential. CAO profiles are
 behavioral guidance; Kubernetes RBAC and runtime separation enforce permissions.
 The collector records GET receipts for seven required Kubernetes resource
@@ -199,39 +198,41 @@ access both harnesses' credentials.
    requires an operator to inspect the CAO journal; the controller does not
    automatically reset it.
 
-## Isolated draft PR worker
+## Isolated PR worker
 
-The suspended `cao-sre-pr-worker` CronJob is a template for one-shot Jobs.
-It has an ephemeral workspace, no Kubernetes service-account token, and egress
-limited to DNS plus HTTPS. It has no screener namespace RBAC. The worker
-uses the free OpenCode model and a separate, repository-scoped GitHub token. Create
-a fine-grained token restricted to `bibAtWork/Edge_GitOps` with Contents and
-Pull requests write access, and store it in Secret `cao-sre-pr-github` as key
-`token`. GitHub requires the account owner to create that token in settings;
-never put its plaintext value in Git or chat.
+`cao-sre-pr-worker` runs every 15 minutes. It has an ephemeral checkout, no
+Kubernetes service-account token, and DNS/HTTPS egress. It reads only the
+completed crew queue, RCA handoffs, reports, and PR markers from the CAO PVC.
+It ignores incidents completed before 2026-11-29 13:00 UTC or more than 24
+hours ago. A failed attempt waits one hour before retry and stops after three
+attempts; an unsupported or empty patch is recorded once for review.
+It opens at most one draft PR per incident after the RCA confirms a root cause,
+provides evidence, and proposes a concrete code change. Screener incidents
+target the private `bibAtWork/real-estate-screener` repository; infrastructure
+incidents target the public `bibAtWork/Edge_GitOps` repository. A public GitOps
+PR cannot be made private, so the agent must omit private incident details.
 
-Only launch this Job after reviewing an actionable RCA. The RCA handoff must
-set `pr_candidate: true`, specify a concrete `proposed_change`, and include
-an evidenced hypothesis. Copy its two artifacts locally, create the input
-ConfigMap, then launch one Job:
+The Job selects an RCA, clones a pristine checkout, runs Codex in a separate
+init container without the GitHub token or Git metadata, then validates the
+resulting files and publishes the patch from the pristine checkout. The
+credentialed source and publisher stages have separate home volumes; the
+author cannot read their GitHub credential. The worker uses Secret
+`cao-sre-pr-github` (key `token`). That
+credential must read and write both repositories' Contents and Pull requests.
+Keep it outside Git; the live Secret is provisioned separately. If the token
+cannot access the private repository, the Job fails closed and retries the
+same candidate rather than writing a public PR for it.
 
-```sh
-kubectl -n cao-sre cp <cao-pod>:/home/cao/handoffs/<incident-id>-rca.json ./rca.json
-kubectl -n cao-sre cp <cao-pod>:/home/cao/reports/<incident-id>-rca.md ./rca-report.md
-kubectl -n cao-sre create configmap cao-sre-pr-handoff \
-  --from-file=rca.json=./rca.json --from-file=rca-report.md=./rca-report.md \
-  --dry-run=client -o yaml | kubectl apply -f -
-kubectl -n cao-sre create job cao-sre-pr-<short-id> \
-  --from=cronjob/cao-sre-pr-worker
-```
-
-The entrypoint rejects an RCA without a supported PR candidate. It clones
-the GitOps repository, starts `screener-pr-draft` in its own CAO session,
-and may open a draft PR. A healthy or uncertain RCA does not trigger this
-stage. The repository has an active PR ruleset on `ops/talos_linux`, but that
-ruleset includes an administrator bypass. A token owned by a bypassing account
-could push or merge despite the profile instruction; review the credential's
-owner and remove that bypass before treating draft-only behavior as enforced.
+Only private screener PRs can merge automatically. A second deterministic pass
+requires both the RCA's leading hypothesis and the author's tested fix to
+have numeric confidence at least 0.95, the exact recorded PR head and
+expected base, a diff of at most three
+files and 120 changed lines under `src/`, `test/`, or `web/`, and successful
+`tests / test` and `container` checks with no failed or pending checks. It
+then marks the draft ready and merges by squash with head-SHA matching.
+Public GitOps PRs and any other changes require human review. A green CI run
+alone does not prove that production recovered; later observations remain the
+source of recovery evidence.
 
 ## Scope and future crew
 
@@ -247,9 +248,9 @@ For a crew, use `incident_id` and the versioned handoff file as the boundary:
 
 1. Triage decides whether there is an active incident and records evidence.
 2. RCA rechecks the evidence, tests hypotheses, and produces a cause analysis.
-3. The PR member receives an operator-selected RCA handoff and Git checkout
-   in a one-shot pod with no Kubernetes token. It may open a draft PR; the
-   operator decides whether to merge or deploy.
+3. The PR member receives a completed RCA handoff and Git checkout in a
+   scheduled pod with no Kubernetes token. It may open a draft PR; the narrow
+   private-repository gate decides whether a high-confidence fix can merge.
 
 The `config` Flux inventory includes this Kustomization. Keep its image digest
 pinned; a new build requires a digest update before Flux adopts it.

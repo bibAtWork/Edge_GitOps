@@ -311,9 +311,10 @@ class ScreenerSignalTests(unittest.TestCase):
 
     def test_pr_gate_rejects_healthy_rca(self):
         handoff = {"schema_version": 1, "stage": "rca",
-                   "incident_id": "manual-20261028T210907Z-aafeb5",
+                   "incident_id": "screener-20261028T210907Z-aafeb5aa",
                    "summary": "No active incident", "report_path": "/reports/rca.md",
                    "hypotheses": [{"evidence": "healthy checks"}],
+                   "root_cause_confirmed": True, "scope": "application",
                    "pr_candidate": False}
         with patch("pr_gate.Path") as mocked_path:
             mocked_path.return_value.read_text.return_value = json.dumps(handoff)

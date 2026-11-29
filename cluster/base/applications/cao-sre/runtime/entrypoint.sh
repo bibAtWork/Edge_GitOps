@@ -3,6 +3,7 @@ set -eu
 
 mkdir -p /home/cao/reports /home/cao/handoffs /home/cao/incidents
 mkdir -p /home/cao/crew-queue
+mkdir -p /home/cao/pr-state
 mkdir -p /home/cao/.codex
 mkdir -p /home/cao/.config/opencode
 mkdir -p /home/cao/.aws/cli-agent-orchestrator/workflows

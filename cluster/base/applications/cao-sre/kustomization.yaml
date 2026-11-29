@@ -44,7 +44,13 @@ configMapGenerator:
     namespace: cao-sre
     files:
       - pr_worker_entrypoint.sh=runtime/pr_worker_entrypoint.sh
+      - pr_select_entrypoint.sh=runtime/pr_select_entrypoint.sh
+      - pr_source_entrypoint.sh=runtime/pr_source_entrypoint.sh
+      - pr_publisher_entrypoint.sh=runtime/pr_publisher_entrypoint.sh
+      - pr_publish.py=runtime/pr_publish.py
       - pr_gate.py=runtime/pr_gate.py
+      - pr_queue.py=runtime/pr_queue.py
+      - pr_merge.py=runtime/pr_merge.py
       - screener-pr-draft.md=profiles/screener-pr-draft.md
       - opencode-pr.json=runtime/opencode-pr.json
 generatorOptions:
