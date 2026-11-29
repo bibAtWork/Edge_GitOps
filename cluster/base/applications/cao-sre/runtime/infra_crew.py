@@ -40,16 +40,16 @@ step("codex", "infra-triage-codex",
      "Do not change production or open a PR.",
      recovery="idempotent", step_id="triage", timeout=420)
 checked_handoff(triage, incident_id, "triage")
-step("opencode_cli", "infra-rca",
+step("codex", "infra-rca-codex",
      f"Validate and investigate {triage}. Recheck current state with read-only commands. "
      f"Write RCA report and handoff to {rca_path}. Distinguish cause from correlation. "
      "Do not change production or open a PR.",
      recovery="idempotent", step_id="rca", timeout=600)
 rca = checked_handoff(rca_path, incident_id, "rca")
-report_outcome(incident_id, rca, workflow_name="infra_crew", agent_profile="infra-rca")
+report_outcome(incident_id, rca, workflow_name="infra_crew", agent_profile="infra-rca-codex")
 step("opencode_cli", "retrospector",
      f"Review native CAO outcomes for session {incident_id}, workflow infra_crew, "
-     "agent infra-rca. Store at most one reusable, evidence-based lesson if it "
+     "agent infra-rca-codex. Store at most one reusable, evidence-based lesson if it "
      "changes future investigation methods; otherwise store none. Do not read "
      "incident files, logs, secrets, or production resources.",
      recovery="idempotent", step_id="retrospect", timeout=120)

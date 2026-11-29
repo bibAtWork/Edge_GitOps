@@ -26,7 +26,8 @@ shared agent definitions in `profiles/` are rendered at startup with OpenCode
 and Codex overlays. CAO installs `screener-triage` and `screener-rca` for
 OpenCode, plus `screener-triage-codex` and `screener-rca-codex` for Codex.
 The scheduled monitor starts a durable crew workflow: Codex triage followed
-by OpenCode RCA using `opencode/mimo-v2.6-flash-free`. Both harness variants
+by Codex RCA. OpenCode RCA remains available for manual investigations; repeated
+scheduled OpenCode RCA runs exhausted the 20-minute workflow deadline. Both harness variants
 remain available for manual launches in the same UI. A PR member is available
 as a suspended one-shot Job template;
 it starts only when an operator supplies an actionable RCA and a scoped
@@ -124,7 +125,7 @@ CAO's native self-learning is enabled for this repeated workflow. Once the RCA
 handoff validates, the workflow writes one redacted, replay-safe outcome to
 CAO's SQLite outcome store and hands its session to the built-in retrospector.
 The retrospector may store an evidence-based investigation lesson in
-`screener-rca` agent memory; it can also store none. CAO recalls relevant
+`screener-rca-codex` agent memory; it can also store none. CAO recalls relevant
 lessons for later agent sessions. The former custom lesson files are removed.
 The separate deterministic recovery check stores only counters: a confirmed
 RCA cause appears as `verified_prior_causes` in a later packet only after two
@@ -190,7 +191,7 @@ access both harnesses' credentials.
    workspace. The login cache lives in `/home/cao/.codex` on the persistent
    volume and contains sensitive tokens; do not put it in GitOps or a ConfigMap.
    You can then select `screener-triage-codex` or `screener-rca-codex` in CAO.
-   The pod's 2 GiB memory limit covers all concurrent sessions, so start with
+   The pod's 3 GiB memory limit covers all concurrent sessions, so start with
    one active Codex session while observing memory use.
 
 5. Inspect automatic crew state with `cao schedule list`, `cao workflow runs`,

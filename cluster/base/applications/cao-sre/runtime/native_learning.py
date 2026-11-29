@@ -9,7 +9,7 @@ from screener_context import redact
 OUTCOMES_URL = "http://127.0.0.1:9889/outcomes"
 
 
-def report_outcome(incident_id, handoff, workflow_name="screener_crew", agent_profile="screener-rca"):
+def report_outcome(incident_id, handoff, workflow_name="screener_crew", agent_profile="screener-rca-codex"):
     """Record one native CAO outcome, including after a journal replay."""
     label = f"{incident_id}: rca"
     query = urllib.parse.urlencode({"session_name": incident_id, "limit": 50})
