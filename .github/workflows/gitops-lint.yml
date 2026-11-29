@@ -192,6 +192,8 @@ jobs:
         run: pip install --quiet pyyaml==6.0.3
       - name: Run the unit tests for scripts/ci
         run: python3 -m unittest discover -s scripts/ci/tests -v
+      - name: Test CAO PR selection and merge gates
+        run: PYTHONPATH=cluster/base/applications/cao-sre/runtime python3 -m unittest -v test_pr_automation
       - name: Test resource accounting
         run: python3 scripts/test-resource-overcommit.py
 

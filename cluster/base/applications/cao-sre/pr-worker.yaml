@@ -11,13 +11,13 @@ metadata:
   name: cao-sre-pr-worker
   namespace: cao-sre
 spec:
-  schedule: "0 0 1 1 *"
-  suspend: true
+  schedule: "*/15 * * * *"
+  suspend: false
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 1900
+      activeDeadlineSeconds: 1200
       ttlSecondsAfterFinished: 604800
       template:
         metadata:
@@ -35,62 +35,117 @@ spec:
             runAsNonRoot: true
             runAsUser: 10001
             runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
             seccompProfile:
               type: RuntimeDefault
-          containers:
-            - name: agent
+          initContainers:
+            - name: select
               image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
-              command: [/bin/sh, /config/pr_worker_entrypoint.sh]
-              env:
-                - name: OPENCODE_CONFIG
-                  value: /config/opencode-pr.json
-                - name: GH_TOKEN
-                  valueFrom:
-                    secretKeyRef:
-                      name: cao-sre-pr-github
-                      key: token
+              command: [/bin/sh, /config/pr_select_entrypoint.sh]
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
                 capabilities:
                   drop: [ALL]
               resources:
-                requests:
-                  cpu: 150m
-                  memory: 512Mi
-                limits:
-                  cpu: "2"
-                  memory: 2Gi
+                requests: {cpu: 25m, memory: 64Mi}
+                limits: {cpu: 250m, memory: 256Mi}
               volumeMounts:
-                - name: state
-                  mountPath: /home/cao
-                - name: workspace
-                  mountPath: /workspace
-                - name: tmp
-                  mountPath: /tmp
-                - name: config
-                  mountPath: /config
-                  readOnly: true
-                - name: handoff
-                  mountPath: /handoff
-                  readOnly: true
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: handoff, mountPath: /handoff}
+                - {name: evidence, mountPath: /queue, subPath: crew-queue, readOnly: true}
+                - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
+                - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
+                - {name: evidence, mountPath: /pr-state, subPath: pr-state, readOnly: true}
+            - name: source
+              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              command: [/bin/sh, /config/pr_source_entrypoint.sh]
+              env:
+                - name: GH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-pr-github, key: token}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: '1', memory: 512Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: handoff, mountPath: /handoff, readOnly: true}
+                - {name: workspace, mountPath: /workspace}
+                - {name: pristine, mountPath: /pristine}
+                - {name: source-home, mountPath: /home/cao}
+                - {name: tmp, mountPath: /tmp}
+                - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
+                - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
+                - {name: evidence, mountPath: /pr-state, subPath: pr-state}
+            - name: author
+              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              command: [/bin/sh, /config/pr_worker_entrypoint.sh]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 150m, memory: 512Mi}
+                limits: {cpu: '2', memory: 3Gi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: handoff, mountPath: /handoff, readOnly: true}
+                - {name: workspace, mountPath: /workspace}
+                - {name: agent-home, mountPath: /home/cao}
+                - {name: evidence, mountPath: /home/cao/.codex, subPath: .codex}
+                - {name: tmp, mountPath: /tmp}
+          containers:
+            - name: publisher
+              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              command: [/bin/sh, /config/pr_publisher_entrypoint.sh]
+              env:
+                - name: GH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-pr-github, key: token}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: '1', memory: 512Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: handoff, mountPath: /handoff, readOnly: true}
+                - {name: workspace, mountPath: /workspace}
+                - {name: pristine, mountPath: /pristine}
+                - {name: publisher-home, mountPath: /home/cao}
+                - {name: tmp, mountPath: /tmp}
+                - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
+                - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
+                - {name: evidence, mountPath: /pr-state, subPath: pr-state}
           volumes:
-            - name: state
-              emptyDir:
-                sizeLimit: 512Mi
-            - name: workspace
-              emptyDir:
-                sizeLimit: 2Gi
-            - name: tmp
-              emptyDir:
-                sizeLimit: 512Mi
             - name: config
-              configMap:
-                name: cao-sre-pr-code
-                defaultMode: 0555
+              configMap: {name: cao-sre-pr-code, defaultMode: 0555}
             - name: handoff
-              configMap:
-                name: cao-sre-pr-handoff
+              emptyDir: {sizeLimit: 2Mi}
+            - name: workspace
+              emptyDir: {sizeLimit: 2Gi}
+            - name: pristine
+              emptyDir: {sizeLimit: 2Gi}
+            - name: source-home
+              emptyDir: {sizeLimit: 128Mi}
+            - name: agent-home
+              emptyDir: {sizeLimit: 512Mi}
+            - name: publisher-home
+              emptyDir: {sizeLimit: 128Mi}
+            - name: tmp
+              emptyDir: {sizeLimit: 512Mi}
+            - name: evidence
+              persistentVolumeClaim: {claimName: cao-sre-state}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -108,12 +163,9 @@ spec:
             k8s-app: kube-dns
       toPorts:
         - ports:
-            - port: "53"
-              protocol: UDP
-            - port: "53"
-              protocol: TCP
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
     - toEntities: [world]
       toPorts:
         - ports:
-            - port: "443"
-              protocol: TCP
+            - {port: '443', protocol: TCP}
