@@ -3,6 +3,7 @@
 
 import hmac
 import json
+import logging
 import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,8 +15,10 @@ SCREENER = frozenset(("RealEstateScreenerUnavailable", "RealEstateScreenerFuncti
 INFRA = frozenset(("PlatformCanarySyntheticFailed", "RecoveryPointStale",
                    "RecoveryOffsiteStale", "LonghornDiskNotReady"))
 ALLOWED = SCREENER | INFRA
-MAX_BYTES = 16_384
+# Grafana includes the full alert objects and a rendered message for up to ten alerts.
+MAX_BYTES = 64 * 1024
 MAX_AGE = 8 * 60 * 60  # The contact point repeats firing notifications every six hours.
+LOGGER = logging.getLogger(__name__)
 
 
 def active_alerts(state, timestamp):
@@ -37,6 +40,8 @@ def apply_notification(state, payload, timestamp):
         if not isinstance(alert, dict) or not isinstance(alert.get("labels"), dict):
             raise ValueError("Invalid alert")
         name = alert["labels"].get("alertname")
+        if not isinstance(name, str):
+            raise ValueError("Invalid alert name")
         if name not in ALLOWED:
             continue
         fingerprint = alert.get("fingerprint", "")
@@ -96,14 +101,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_BYTES:
-                raise ValueError("Invalid body length")
-            payload = json.loads(self.rfile.read(length))
+        except ValueError:
+            length = 0
+        if length <= 0:
+            LOGGER.warning("Rejected Grafana webhook: missing or invalid content length")
+            self.send_error(400)
+            return
+        if length > MAX_BYTES:
+            LOGGER.warning("Rejected Grafana webhook: payload exceeds byte limit")
+            self.send_error(413)
+            return
+        try:
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("Incomplete body")
+            payload = json.loads(body)
             save_state(apply_notification(read_state(), payload, int(time.time())))
-        except (ValueError, UnicodeDecodeError):
+        except ValueError:
+            LOGGER.warning("Rejected Grafana webhook: invalid alert payload")
             self.send_error(400)
             return
         except OSError:
+            LOGGER.warning("Could not process Grafana webhook: I/O failure")
             self.send_error(503)
             return
         self.send_response(204)

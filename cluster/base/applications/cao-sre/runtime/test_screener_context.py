@@ -115,6 +115,55 @@ class ScreenerSignalTests(unittest.TestCase):
                 server.server_close()
                 thread.join(timeout=2)
 
+    def test_webhook_accepts_grouped_recovery_alerts_and_limits_body_size(self):
+        description = (
+            "No recovery point of this dataset has been promoted to the AWS vault and verified there for 48 hours. "
+            "Either there was no validated point to promote, or promotion failed or was refused. "
+            "Look at the latest promotion Workflow in backup-system for the application. "
+            "Pending points stay pending and are promoted by the next successful run."
+        )
+        alerts = []
+        for index in range(9):
+            alert_url = "https://grafana.example/alerting/" + "recovery-offsite-stale/view"
+            matchers = f"alertname%3DRecoveryOffsiteStale&matcher=application%3Dapp-{index}&matcher=dataset%3Ddb-{index}"
+            alerts.append({"status": "firing", "fingerprint": f"{index:016x}",
+                           "labels": {"alertname": "RecoveryOffsiteStale", "application": f"app-{index}",
+                                      "dataset": f"db-{index}", "severity": "critical"},
+                           "annotations": {"description": description}, "generatorURL": alert_url,
+                           "silenceURL": f"{alert_url}?alertmanager=grafana&matcher={matchers}",
+                           "dashboardURL": f"{alert_url}?orgId=1&{matchers}",
+                           "panelURL": f"{alert_url}?viewPanel=42&{matchers}"})
+        # Grafana's default envelope includes the alert objects and a rendered message.
+        body = json.dumps({"alerts": alerts, "message": "\n\n".join(
+            f"**Firing**\n{alert['labels']}\n{description}\n{alert['generatorURL']}\n{alert['silenceURL']}"
+            for alert in alerts)}).encode()
+        self.assertGreater(len(body), 16_384)
+
+        def request(data):
+            handler = object.__new__(Handler)
+            handler.path = "/alerts"
+            handler.headers = {"Authorization": "Bearer test-only-token", "Content-Length": str(len(data))}
+            handler.rfile = io.BytesIO(data)
+            handler.send_response = MagicMock()
+            handler.send_error = MagicMock()
+            handler.end_headers = MagicMock()
+            handler.do_POST()
+            return handler
+
+        with patch("alert_webhook.TOKEN", "test-only-token"), patch(
+            "alert_webhook.read_state", return_value={}
+        ), patch("alert_webhook.save_state") as saved:
+            handler = request(body)
+            handler.send_response.assert_called_once_with(204)
+            state = saved.call_args.args[0]
+            self.assertEqual(len(state), 9)
+            self.assertEqual(state["RecoveryOffsiteStale:0000000000000000"]["dataset"], "db-0")
+            self.assertNotIn(description, json.dumps(state))
+            saved.reset_mock()
+            with self.assertLogs("alert_webhook", "WARNING"):
+                request(b" " * 65_537).send_error.assert_called_once_with(413)
+            saved.assert_not_called()
+
     def test_quality_incident_requires_confirmed_source_or_exact_plot_mismatch(self):
         snapshot = {
             "health": {"http_status": 200},
