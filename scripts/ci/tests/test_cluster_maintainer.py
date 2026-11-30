@@ -1,0 +1,123 @@
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+
+MODULE = (
+    Path(__file__).resolve().parents[3]
+    / "cluster/base/applications/cluster-maintainer/maintainer.py"
+)
+spec = importlib.util.spec_from_file_location("cluster_maintainer", MODULE)
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+
+HEAD = "a" * 40
+BASE = "b" * 40
+
+
+def renovate_pr():
+    return {
+        "number": 123,
+        "state": "open",
+        "user": {"login": "renovate[bot]", "type": "Bot"},
+        "base": {"ref": worker.BRANCH},
+        "head": {"sha": HEAD, "repo": {"full_name": worker.REPO}},
+        "labels": [{"name": "minor-update"}],
+        "draft": False,
+        "mergeable_state": "clean",
+    }
+
+
+class ProjectTest(unittest.TestCase):
+    def test_refuses_public_project(self):
+        github = Mock()
+        github.graphql.return_value = {"user": {
+            "login": worker.OWNER, "projectV2": {"public": True, "closed": False},
+        }}
+        with self.assertRaises(worker.APIError):
+            worker.AuditProject(github, 1)
+        github.graphql.assert_called_once()
+
+    def test_same_state_is_recorded_once_and_changed_decision_appends(self):
+        github = Mock()
+        github.graphql.side_effect = [
+            {"user": {"login": worker.OWNER, "projectV2": {
+                "public": False, "closed": False, "id": "project",
+                "items": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+            }}},
+            {"addProjectV2DraftIssue": {"projectItem": {"content": {"id": "draft"}}}},
+            {},
+        ]
+        audit = worker.AuditProject(github, 1)
+        audit.record(123, HEAD, BASE, "eligible (audit)")
+        audit.record(123, HEAD, BASE, "eligible (audit)")
+        audit.record(123, HEAD, BASE, "human review (manual-review)")
+        self.assertEqual(github.graphql.call_count, 3)
+        body = github.graphql.call_args.kwargs["body"]
+        self.assertIn("eligible (audit)", body)
+        self.assertIn("human review (manual-review)", body)
+
+
+class PolicyTest(unittest.TestCase):
+    def test_approval_is_tied_to_the_exact_workflow_attempt(self):
+        github = Mock()
+        github.pages.return_value = [{
+            "context": f"renovate/verified/{BASE}",
+            "creator": {"login": "github-actions[bot]"},
+            "state": "success",
+            "target_url": f"{worker.LINK}/actions/runs/10/attempts/2",
+        }]
+        run = {
+            "event": "pull_request",
+            "path": worker.WORKFLOW,
+            "head_sha": HEAD,
+            "status": "completed",
+            "conclusion": "success",
+            "run_attempt": 2,
+            "actor": {"login": "renovate[bot]"},
+            "pull_requests": [{"number": 123, "base": {"ref": worker.BRANCH}, "head": {"sha": HEAD}}],
+        }
+        github.request.return_value = run
+        self.assertTrue(worker.approval(github, 123, HEAD, BASE))
+        self.assertFalse(worker.approval(github, 123, HEAD, "c" * 40))
+        self.assertFalse(worker.approval(github, 124, HEAD, BASE))
+        run["run_attempt"] = 3
+        self.assertFalse(worker.approval(github, 123, HEAD, BASE))
+
+    @patch.object(worker, "approval", return_value=True)
+    def test_runtime_changes_are_held_even_if_ci_and_security_pass(self, approval):
+        github = Mock()
+        github.pages.return_value = [{"filename": "cluster/workload.yaml", "status": "modified"}]
+        self.assertIn("no verified workload rollout", worker.decision(github, renovate_pr(), BASE))
+        approval.assert_called_once()
+
+    def test_manual_review_holds_before_ci_lookup(self):
+        github = Mock()
+        pr = renovate_pr()
+        pr["labels"].append({"name": "manual-review"})
+        self.assertEqual(worker.decision(github, pr, BASE), "human review (manual-review)")
+        github.pages.assert_not_called()
+
+    @patch.object(worker, "decision", return_value="eligible")
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_audit_error_blocks_merge(self, branch_head, decision):
+        github, audit = Mock(), Mock()
+        github.pages.return_value = [renovate_pr()]
+        github.request.return_value = renovate_pr()
+        audit.record.side_effect = [None, worker.APIError("audit unavailable")]
+        with self.assertRaises(worker.APIError):
+            worker.reconcile(github, audit, "merge")
+        self.assertFalse(any("/merge" in call.args[0] for call in github.request.call_args_list))
+
+    @patch.object(worker, "decision", return_value="eligible")
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_merge_uses_exact_head_and_audits_outcome(self, branch_head, decision):
+        github, audit = Mock(), Mock()
+        github.pages.return_value = [renovate_pr()]
+        github.request.side_effect = [renovate_pr(), renovate_pr(), {"merged": True, "sha": HEAD}]
+        worker.reconcile(github, audit, "merge")
+        github.request.assert_called_with(
+            f"{worker.SOURCE}/pulls/123/merge", {"sha": HEAD, "merge_method": "squash"}, "PUT",
+        )
+        audit.record.assert_called_with(123, HEAD, BASE, "merged (CI-only pilot)", HEAD)
