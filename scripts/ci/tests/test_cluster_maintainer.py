@@ -1,6 +1,10 @@
 import importlib.util
-from pathlib import Path
+import json
+import os
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 
@@ -57,6 +61,37 @@ class ProjectTest(unittest.TestCase):
         body = github.graphql.call_args.kwargs["body"]
         self.assertIn("eligible (audit)", body)
         self.assertIn("human review (manual-review)", body)
+
+
+class PilotTest(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(worker, "build_opener")
+    @patch.object(worker, "reconcile")
+    def test_runs_without_project_or_credentials(self, reconcile, _build_opener):
+        self.assertEqual(worker.main(), 0)
+        github, audit, mode = reconcile.call_args.args
+        self.assertIsNone(github.token)
+        self.assertIsInstance(audit, worker.JobAudit)
+        self.assertEqual(mode, "audit")
+
+    @patch.dict(os.environ, {"MAINTAINER_MODE": "merge"}, clear=True)
+    @patch.object(worker, "reconcile")
+    def test_merge_requires_a_repository_credential(self, reconcile):
+        self.assertEqual(worker.main(), 1)
+        reconcile.assert_not_called()
+
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_held_candidates_use_the_list_response_and_log_the_decision(self, branch_head):
+        github = Mock()
+        pr = renovate_pr()
+        pr["labels"].append({"name": "manual-review"})
+        github.pages.return_value = [pr]
+        with redirect_stdout(StringIO()) as output:
+            worker.reconcile(github, worker.JobAudit(), "audit")
+        decision, summary = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual(decision["decision"], "human review (manual-review)")
+        self.assertEqual(summary["reviewed"], 1)
+        github.request.assert_not_called()
 
 
 class PolicyTest(unittest.TestCase):

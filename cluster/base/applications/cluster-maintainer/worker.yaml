@@ -11,9 +11,8 @@ metadata:
   name: renovate-cluster-maintainer
 spec:
   schedule: "*/15 * * * *"
-  suspend: true
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 2
+  successfulJobsHistoryLimit: 8
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
@@ -43,10 +42,10 @@ spec:
                   value: ""
                 - name: PROJECT_TOKEN
                   valueFrom:
-                    secretKeyRef: {name: renovate-project-github, key: token}
+                    secretKeyRef: {name: renovate-project-github, key: token, optional: true}
                 - name: REPOSITORY_TOKEN
                   valueFrom:
-                    secretKeyRef: {name: renovate-repository-github, key: token}
+                    secretKeyRef: {name: renovate-repository-github, key: token, optional: true}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
                 limits: {cpu: 200m, memory: 128Mi}

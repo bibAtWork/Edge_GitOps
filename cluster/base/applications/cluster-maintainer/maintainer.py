@@ -35,18 +35,20 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class GitHub:
-    def __init__(self, token):
+    def __init__(self, token=None):
         self.token = token
         self.opener = build_opener(NoRedirect())
 
     def request(self, path, payload=None, method=None):
         data = json.dumps(payload).encode() if payload is not None else None
-        request = Request(f"https://api.github.com{path}", data=data, method=method, headers={
-            "Authorization": f"Bearer {self.token}",
+        headers = {
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
             "User-Agent": "homelab-cluster-maintainer",
-        })
+        }
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        request = Request(f"https://api.github.com{path}", data=data, method=method, headers=headers)
         try:
             with self.opener.open(request, timeout=12) as response:
                 body = response.read()
@@ -102,6 +104,22 @@ mutation($draft: ID!, $body: String!) {
 }
 """
 TITLE = re.compile(r"Renovate audit #(\d+)")
+
+
+class JobAudit:
+    def __init__(self):
+        self.entries = {}
+
+    def record(self, number, head, base, decision, merged=None):
+        print(json.dumps({
+            "event": "renovate_decision",
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "pr": number,
+            "head": head,
+            "base": base,
+            "decision": decision,
+            "merge": merged,
+        }), flush=True)
 
 
 def last_line(body):
@@ -195,7 +213,7 @@ def approval(github, number, head, base):
     return False
 
 
-def decision(github, pr, base):
+def policy_hold(pr):
     labels = {label["name"] for label in pr["labels"]}
     if holds := sorted(labels & HOLDS):
         return "human review (" + ", ".join(holds) + ")"
@@ -203,6 +221,11 @@ def decision(github, pr, base):
         return "outside update policy"
     if pr.get("auto_merge"):
         return "human review (another merge owner)"
+
+
+def decision(github, pr, base):
+    if hold := policy_hold(pr):
+        return hold
     number, head = pr["number"], pr["head"]["sha"]
     if not approval(github, number, head, base):
         return "awaiting current CI and security approval"
@@ -230,16 +253,21 @@ def reconcile(github, audit, mode):
     base = branch_head(github)
     pull = f"{SOURCE}/pulls"
     seen = set()
+    decisions = {}
     for candidate in github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"):
         if not trusted_origin(candidate):
             continue
         number = candidate["number"]
-        pr = github.request(f"{pull}/{number}")
-        if pr["state"] != "open" or not trusted_origin(pr):
-            continue
+        pr = candidate
+        outcome = policy_hold(candidate)
+        if outcome is None:
+            pr = github.request(f"{pull}/{number}")
+            if pr["state"] != "open" or not trusted_origin(pr):
+                continue
+            outcome = decision(github, pr, base)
         seen.add(number)
         head = pr["head"]["sha"]
-        outcome = decision(github, pr, base)
+        decisions[outcome] = decisions.get(outcome, 0) + 1
         audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
         if outcome != "eligible" or mode != "merge":
             continue
@@ -268,15 +296,30 @@ def reconcile(github, audit, mode):
         else:
             audit.record(number, pr["head"]["sha"], base, "closed (GitHub observed)")
 
+    print(json.dumps({
+        "event": "renovate_scan_complete",
+        "base": base,
+        "mode": mode,
+        "reviewed": len(seen),
+        "decisions": decisions,
+    }), flush=True)
+
 
 def main():
     mode = os.environ.get("MAINTAINER_MODE", "audit")
+    repository_token = os.environ.get("REPOSITORY_TOKEN")
+    project = os.environ.get("MAINTAINER_PROJECT")
     try:
-        project_number = int(os.environ["MAINTAINER_PROJECT"])
-        if mode not in {"audit", "merge"} or project_number < 1:
+        if mode not in {"audit", "merge"} or (mode == "merge" and not repository_token):
             raise ValueError
-        repository = GitHub(os.environ["REPOSITORY_TOKEN"])
-        audit = AuditProject(GitHub(os.environ["PROJECT_TOKEN"]), project_number)
+        repository = GitHub(repository_token)
+        audit = JobAudit()
+        if project:
+            project_number = int(project)
+            project_token = os.environ.get("PROJECT_TOKEN")
+            if project_number < 1 or not project_token:
+                raise ValueError
+            audit = AuditProject(GitHub(project_token), project_number)
         reconcile(repository, audit, mode)
     except APIError as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
