@@ -1,0 +1,105 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cao-sre-issue-worker
+  namespace: cao-sre
+spec:
+  schedule: "*/15 * * * *"
+  # Enable after the synthetic test and repository-scoped credential setup.
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 240
+      template:
+        metadata:
+          labels:
+            app: cao-sre-issue-worker
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app: cao-sre
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: issue-publisher
+              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              command: [python3, -B, /config/incident_issue.py]
+              args: [--repo-id, "$(CAO_INCIDENT_REPOSITORY_ID)", --activated-at, "$(CAO_INCIDENT_ACTIVATED_AT)"]
+              env:
+                - name: GH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-issue-github, key: token}
+                - name: CAO_INCIDENT_REPOSITORY_ID
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-issue-github, key: repository-id}
+                - name: CAO_INCIDENT_ACTIVATED_AT
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-issue-github, key: activated-at}
+                - name: CAO_INCIDENT_CASE_KEY
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-issue-github, key: case-key}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {cpu: 250m, memory: 128Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: evidence, mountPath: /queue, subPath: crew-queue, readOnly: true}
+                - {name: evidence, mountPath: /incidents, subPath: incidents, readOnly: true}
+                - {name: evidence, mountPath: /issue-state, subPath: issue-state}
+          volumes:
+            - name: config
+              configMap: {name: cao-sre-issue-code}
+            - name: evidence
+              persistentVolumeClaim: {claimName: cao-sre-state}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cao-sre-issue-worker-egress
+  namespace: cao-sre
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cao-sre-issue-worker
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+          rules:
+            dns:
+              - matchName: api.github.com
+    - toFQDNs:
+        - matchName: api.github.com
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
