@@ -5,6 +5,12 @@ exact Flux revision and the expected Deployment images. It shares the existing
 major and manual review exclusions. Trivy and GitHub branch protection still
 own the merge decision. The pilot makes read-only GitHub and Kubernetes calls.
 
+The Trivy merge job waits for applicable pull-request workflows to finish
+successfully for the exact PR head. A runner interruption can be retried once.
+A retry still needs a successful result, and a failed test leaves the PR open.
+If the target branch has moved since the scan, rerun the Trivy workflow so it
+scans the current base before attempting a merge again.
+
 From the repository root, list the open candidates:
 
 ```sh

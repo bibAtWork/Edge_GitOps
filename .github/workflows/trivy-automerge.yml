@@ -47,7 +47,7 @@ concurrency:
 
 permissions:
   actions: read
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
@@ -67,6 +67,9 @@ jobs:
       (contains(github.event.pull_request.labels.*.name, 'minor-update') ||
        contains(github.event.pull_request.labels.*.name, 'security'))
     runs-on: ubuntu-latest
+    outputs:
+      approved: ${{ steps.decision.outputs.should_merge }}
+      scanned_base: ${{ steps.decision.outputs.scanned_base }}
 
     steps:
       - name: Checkout PR head
@@ -150,13 +153,16 @@ jobs:
         id: decision
         env:
           LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           mapfile -t LABEL_LIST < <(printf '%s' "$LABELS" | jq -r '.[]')
           ARGS=()
           for l in "${LABEL_LIST[@]}"; do ARGS+=(--label "$l"); done
 
+          SCANNED_BASE=$(git rev-parse --verify "refs/remotes/origin/$BASE_REF")
+          echo "scanned_base=$SCANNED_BASE" >> "$GITHUB_OUTPUT"
           python3 scripts/pr-image-gate.py \
-            --base "origin/${{ github.base_ref }}" --head HEAD \
+            --base "$SCANNED_BASE" --head HEAD \
             --scan --helm helm --trivy trivy --crane crane \
             "${ARGS[@]}" \
             --json /tmp/image-gate.json \
@@ -189,18 +195,18 @@ jobs:
           gh pr edit ${{ github.event.pull_request.number }} --add-label cvss-high
 
       # ── Auto-merge if the gate raised no blocker ─────────────────────────────
-      - name: Auto-merge PR
+      - name: Check the upgrade version policy
         if: steps.decision.outputs.should_merge == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
+          SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
         run: |
           version_file=cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env
-          if ! git diff --quiet "origin/${{ github.base_ref }}" HEAD -- "$version_file"; then
+          if ! git diff --quiet "$SCANNED_BASE" HEAD -- "$version_file"; then
             # Renovate adds labels through separate events. Check the versions
             # directly so a new Talos/Kubernetes minor cannot slip through
             # before its manual-review label arrives.
             for key in TALOS_VERSION KUBERNETES_VERSION; do
-              previous=$(git show "origin/${{ github.base_ref }}:$version_file" | sed -n "s/^${key}=//p")
+              previous=$(git show "$SCANNED_BASE:$version_file" | sed -n "s/^${key}=//p")
               proposed=$(sed -n "s/^${key}=//p" "$version_file")
               if [[ -z "$previous" || -z "$proposed" || "${previous%.*}" != "${proposed%.*}" ]]; then
                 echo "$key changes version line or is missing; manual review required"
@@ -209,64 +215,30 @@ jobs:
             done
           fi
 
-          # The Talos image workflow is path-scoped and therefore cannot be a
-          # globally required branch check. For Talos/Kubernetes pin changes,
-          # require its latest run for this exact head commit to succeed before
-          # queuing auto-merge. This covers Factory image availability too.
-          if git diff --name-only "origin/${{ github.base_ref }}" HEAD | \
-              grep -Eq '^(cluster/base/infrastructure/15-system-upgrade-controller/config/versions[.]env|cluster/overlays/[^/]+/talos-machineconfigs/)'; then
-            verified=false
-            for attempt in $(seq 1 60); do
-              run=$(gh run list --repo "$GITHUB_REPOSITORY" \
-                --workflow talos-image-check.yml --branch "${{ github.head_ref }}" \
-                --event pull_request --limit 30 \
-                --json databaseId,headSha,status,conclusion,createdAt |
-                jq -c --arg head "${{ github.event.pull_request.head.sha }}" \
-                  '[.[] | select(.headSha == $head)] | sort_by(.createdAt, .databaseId) | last')
-              status=$(jq -r '.status // empty' <<<"$run")
-              conclusion=$(jq -r '.conclusion // empty' <<<"$run")
-              if [[ "$status" == completed ]]; then
-                if [[ "$conclusion" == success ]]; then verified=true; break; fi
-                echo "Talos image workflow finished with $conclusion; not auto-merging"
-                exit 1
-              fi
-              sleep 10
-            done
-            if [[ "$verified" != true ]]; then
-              echo 'Talos image workflow did not complete successfully within ten minutes'
-              exit 1
-            fi
-          fi
-
-          # --auto, because this gate finishes before the checks the branch
-          # ruleset requires. Six checks are required to merge into
-          # ops/talos_linux, and this job reaches its merge step in about ten
-          # seconds -- often while they are still running. A plain `gh pr merge`
-          # does not wait: it asks whether the PR is mergeable right now, gets
-          # no, and exits 1. The gate then reports failure having actually PASSED
-          # its CVE evaluation, and the PR sits open with every check green and
-          # nothing left to merge it.
-          #
-          # --auto queues the merge instead, and GitHub performs it once the
-          # required checks pass. It needs allow_auto_merge on the repository,
-          # which was off -- GitHub rejects the flag outright rather than
-          # ignoring it -- and is now on.
-          # Both orderings have to work, because GitHub refuses each flag in the
-          # other's case:
-          #
-          #   checks still running -> a plain merge exits 1 ("base branch policy
-          #                           prohibits the merge"); --auto queues it
-          #   checks already green -> --auto exits 1 ("Pull request is in clean
-          #                           status"); a plain merge succeeds
-          #
-          # This gate reaches here in about ten seconds against six required
-          # checks, so which case applies is a race decided by runner scheduling.
-          # Try to queue first, and merge directly if there is nothing to queue.
-          PR=${{ github.event.pull_request.number }}
-          SUBJECT="chore(deps): auto-merge CI-gated update"
-          if gh pr merge "$PR" --auto --squash --subject "$SUBJECT" --delete-branch; then
-            echo "auto-merge queued (or performed) for #$PR"
-          else
-            echo "--auto refused; PR is already mergeable, merging directly"
-            gh pr merge "$PR" --squash --subject "$SUBJECT" --delete-branch
-          fi
+  merge:
+    name: Merge CI-verified Renovate update
+    needs: trivy-gate
+    if: needs.trivy-gate.outputs.approved == 'true' && github.base_ref == 'ops/talos_linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Load CI guard from the scanned base
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.trivy-gate.outputs.scanned_base }}
+          persist-credentials: false
+      - name: Wait for successful CI and merge the checked commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
+        run: |
+          python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
+            --wait 600 --retry-interrupted
+          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
+            --subject "chore(deps): auto-merge CI-gated update" --delete-branch
