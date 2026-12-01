@@ -18,6 +18,10 @@ def run(workflow, number=100, status="completed", conclusion="success", attempt=
 
 
 class RenovateCITests(unittest.TestCase):
+    def test_rbac_workflow_changes_require_the_rbac_check(self):
+        self.assertEqual(ci.required_workflows([".github/workflows/rbac-guardrail.yml"]),
+                         ci.ALWAYS | {"rbac-guardrail.yml"})
+
     def test_requires_all_pipeline_workflows_with_path_scoped_checks(self):
         expected = ci.required_workflows([
             "cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env",

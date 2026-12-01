@@ -160,6 +160,14 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         self.assertEqual(GATE.split_ref(f"{repo}@{digest}"), (repo, digest))
         self.assertEqual(GATE.split_ref(repo), (repo, ""))
 
+    def test_cvss_increase_blocks_even_when_both_images_are_high_severity(self):
+        pair = {"old": "example.org/team/image:1.2.3", "new": "example.org/team/image:1.2.4",
+                "kind": "static", "path": "Deployment/demo"}
+        with patch.object(GATE, "scan_image", side_effect=[8.0, 8.8]):
+            verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update"])
+        self.assertFalse(verdict["merge"])
+        self.assertIn("CVE posture worsens (8.0 -> 8.8)", str(verdict))
+
     def test_vectorchord_image_gate_orders_minor_and_blocks_major(self):
         old = "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1"
         pair = {"old": old, "new": "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.2.0",

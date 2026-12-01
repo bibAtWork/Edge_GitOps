@@ -70,7 +70,6 @@ jobs:
     outputs:
       approved: ${{ steps.decision.outputs.should_merge }}
       scanned_base: ${{ steps.decision.outputs.scanned_base }}
-      still_high: ${{ steps.decision.outputs.still_high }}
       reviewed_chart: ${{ steps.chart_review.outputs.version }}
 
     steps:
@@ -209,7 +208,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh label create cvss-high --color B60205 \
-            --description "Auto-merged by the Trivy CVE gate while still HIGH/CRITICAL — no clean version was available yet" \
+            --description "Proposed image still has HIGH or CRITICAL findings" \
             --force
           gh pr edit ${{ github.event.pull_request.number }} --add-label cvss-high
 
@@ -270,7 +269,7 @@ jobs:
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
             --subject "chore(deps): auto-merge CI-gated update" --delete-branch
       - name: Attest the checked head and base for the cluster worker
-        if: vars.RENOVATE_MERGE_OWNER == 'cluster' && needs.trivy-gate.outputs.still_high == 'false'
+        if: vars.RENOVATE_MERGE_OWNER == 'cluster'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

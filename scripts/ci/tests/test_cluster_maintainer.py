@@ -104,6 +104,30 @@ class PilotTest(unittest.TestCase):
 
 
 class PolicyTest(unittest.TestCase):
+    def test_only_the_install_opa_version_can_change(self):
+        diff = ("@@ -35,7 +35,7 @@\n       - name: Install OPA\n         run: |\n"
+                "-          VERSION=v1.22.4\n+          VERSION=v1.23.0\n")
+        entry = {"filename": worker.OPA_WORKFLOW, "status": "modified", "patch": diff}
+        self.assertTrue(worker.ci_only_update([entry]))
+        for unsafe in (
+            diff.replace("v1.23.0", "v2.0.0"),
+            diff.replace("v1.23.0", "v1.22.3"),
+            diff.replace("Install OPA", "Other command"),
+            diff + "+          other-command\n",
+            "",
+        ):
+            with self.subTest(diff=unsafe):
+                self.assertFalse(worker.ci_only_update([entry | {"patch": unsafe}]))
+        self.assertFalse(worker.ci_only_update([entry, {"filename": "other", "status": "modified"}]))
+
+    @patch.object(worker, "approval", return_value=False)
+    def test_cvss_label_cannot_replace_the_security_attestation(self, approval):
+        github = Mock()
+        pr = renovate_pr()
+        pr["labels"].append({"name": "cvss-high"})
+        self.assertEqual(worker.decision(github, pr, BASE), "awaiting current CI and security approval")
+        approval.assert_called_once_with(github, 123, HEAD, BASE)
+
     def test_approval_is_tied_to_the_exact_workflow_attempt(self):
         github = Mock()
         github.pages.return_value = [{
@@ -184,9 +208,10 @@ class PolicyTest(unittest.TestCase):
         github.request.assert_called_with(f"{worker.SOURCE}/pulls/123")
         audit.record.assert_called_with(123, HEAD, BASE, "waiting for up-to-date branch protection")
 
+    @patch.object(worker, "strict_branch_checks", return_value=True)
     @patch.object(worker, "decision", return_value="eligible")
     @patch.object(worker, "branch_head", return_value=BASE)
-    def test_audit_error_blocks_merge(self, branch_head, decision):
+    def test_audit_error_blocks_merge(self, branch_head, decision, strict_branch_checks):
         github, audit = Mock(), Mock()
         github.pages.return_value = [renovate_pr()]
         github.request.return_value = renovate_pr()
@@ -195,9 +220,10 @@ class PolicyTest(unittest.TestCase):
             worker.reconcile(github, audit, "merge")
         self.assertFalse(any("/merge" in call.args[0] for call in github.request.call_args_list))
 
+    @patch.object(worker, "strict_branch_checks", return_value=True)
     @patch.object(worker, "decision", return_value="eligible")
     @patch.object(worker, "branch_head", return_value=BASE)
-    def test_merge_uses_exact_head_and_audits_outcome(self, branch_head, decision):
+    def test_merge_uses_exact_head_and_audits_outcome(self, branch_head, decision, strict_branch_checks):
         github, audit = Mock(), Mock()
         github.pages.return_value = [renovate_pr()]
         github.request.side_effect = [renovate_pr(), renovate_pr(), {"merged": True, "sha": HEAD}]
