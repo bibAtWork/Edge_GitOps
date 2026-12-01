@@ -122,8 +122,25 @@ def cases():
     add("restrict-hostpath-volumes", "emptyDir", obj, "pass", "UPDATE", action="Audit")
     obj["spec"]["volumes"].append({"name": "host", "hostPath": {"path": "/tmp"}})
     add("restrict-hostpath-volumes", "hostPath among safe volumes", obj, "fail", action="Audit")
-    for namespace in ("longhorn-system", "kube-system", "falco", "monitoring-agents", "cattle-system",
-                      "tailscale", "seaweedfs", "flux-system", "kyverno"):
+    # Privileged namespaces may mount only their own listed host paths.
+    for namespace, path, expected, label in (
+            ("seaweedfs", "/var/mnt/seaweedfs", "pass", "the data root itself"),
+            ("seaweedfs", "/var/mnt/seaweedfs/volume", "pass", "a path below the data root"),
+            ("seaweedfs", "/etc", "fail", "an unrelated host path"),
+            ("seaweedfs", "/var/mnt/seaweedfs-other", "fail", "a sibling sharing the prefix text"),
+            ("seaweedfs", "/var/mnt/seaweedfs/../../../etc", "fail", "traversal out of the root"),
+            ("tailscale", "/dev/net/tun", "pass", "the tun device"),
+            ("tailscale", "/dev/net/tun/x", "fail", "below an exact-match entry"),
+            ("tailscale", "/var/mnt/seaweedfs", "fail", "another namespace's path"),
+            ("monitoring-agents", "/", "pass", "node-exporter's root mount"),
+            ("monitoring-agents", "/var/log/pods", "pass", "the container log directory"),
+            ("monitoring-agents", "/etc", "fail", "a path nothing there needs"),
+            ("default", "/var/mnt/seaweedfs", "fail", "an application namespace")):
+        priv = pod()
+        priv["metadata"]["namespace"] = namespace
+        priv["spec"]["volumes"] = [{"name": "host", "hostPath": {"path": path}}]
+        add("restrict-hostpath-volumes", f"{namespace}: {label} ({path})", priv, expected, action="Audit")
+    for namespace in ("longhorn-system", "kube-system", "falco", "cattle-system", "flux-system", "kyverno"):
         obj["metadata"]["namespace"] = namespace
         add("restrict-hostpath-volumes", f"excluded {namespace}", obj, "skip", action="Audit")
 
