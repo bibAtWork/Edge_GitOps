@@ -169,3 +169,52 @@ spec:
         - ports:
             - port: "8428"
               protocol: TCP
+---
+# Keycloak's one external dependency is Google as an identity provider: it calls
+# Google's token, userinfo and JWKS endpoints server-side. Everything else in this
+# namespace -- the CNPG database and its backup pods -- gets no internet at all;
+# before this, a namespace-wide :443 rule gave the identity database an
+# exfiltration route to any host.
+#
+# googleapis.com covers oauth2./openidconnect./www.googleapis.com; accounts.google.com
+# is the discovery/authorization host. If Google login fails after a Keycloak
+# upgrade, check the pod's DNS log for a host missing here first.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-keycloak-google-egress
+  namespace: keycloak
+spec:
+  endpointSelector:
+    matchLabels:
+      app: keycloak
+  egress:
+    - toFQDNs:
+        - matchName: accounts.google.com
+        - matchPattern: "*.googleapis.com"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# L7 DNS is required for Cilium to populate the FQDN cache. The cluster-wide L4
+# DNS allow excludes this namespace so it cannot bypass the DNS proxy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-dns-proxy-egress
+  namespace: keycloak
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
