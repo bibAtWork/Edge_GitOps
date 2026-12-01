@@ -4,6 +4,19 @@ from fnmatch import fnmatchcase
 
 
 WORKFLOW_DIR = ".github/workflows/"
+WORKLOAD_REVIEW = "renovate-workload-review.yml"
+INFRASTRUCTURE = "cluster/base/infrastructure"
+WORKLOAD_PROFILES = {
+    "external-dns": frozenset({f"{INFRASTRUCTURE}/08-external-dns/helmrelease.yaml"}),
+    "aws-cli": frozenset({f"{INFRASTRUCTURE}/01-seaweedfs/bucket-init-job.yaml"}),
+    "keycloak": frozenset({f"{INFRASTRUCTURE}/26-keycloak/config-cli-job.yaml"}),
+    "node-exporter": frozenset({f"{INFRASTRUCTURE}/35-node-exporter/helmrelease.yaml"}),
+    "dagster": frozenset({"cluster/base/applications/lakehouse/dagster.yaml"}),
+    "otel": frozenset({
+        f"{INFRASTRUCTURE}/03-otel-collector/daemonset.yaml",
+        f"{INFRASTRUCTURE}/03-otel-collector/gateway-deployment.yaml",
+    }),
+}
 ALWAYS = {"gitops-lint.yml", "kubeconform.yml", "gitleaks.yml", "opa-log-mask.yml"}
 PATH_SCOPED = {
     "flux-image-signatures.yml": (
@@ -15,6 +28,10 @@ PATH_SCOPED = {
         "policy/*", "cluster/base/infrastructure/26-keycloak/rbac-groups.json",
         WORKFLOW_DIR + "rbac-guardrail.yml",
     ),
+    WORKLOAD_REVIEW: (
+        WORKFLOW_DIR + WORKLOAD_REVIEW,
+        *(path for paths in WORKLOAD_PROFILES.values() for path in sorted(paths)),
+    ),
     "talos-image-check.yml": (
         "cluster/overlays/*/talos-machineconfigs/*",
         "cluster/base/infrastructure/15-system-upgrade-controller/*",
@@ -24,6 +41,10 @@ PATH_SCOPED = {
         "scripts/ci/upgrade_window_collision.py",
     ),
 }
+
+
+def workload_profile(paths):
+    return next((profile for profile, allowed in WORKLOAD_PROFILES.items() if paths == allowed), None)
 
 
 def required_workflows(files):
