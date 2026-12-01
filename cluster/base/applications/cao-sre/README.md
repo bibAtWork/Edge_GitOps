@@ -198,6 +198,37 @@ access both harnesses' credentials.
    requires an operator to inspect the CAO journal; the controller does not
    automatically reset it.
 
+## Private issue handoff pilot
+
+The issue publisher reads completed crew records and the deterministic collector
+packets. It does not read agent summaries, reports, handoffs or logs. It exports
+an opaque case ID and fixed check names with `passed`, `failed` or `unknown`.
+Internal incident identifiers and the details behind each check stay on the
+CAO PVC. The publisher verifies the configured repository ID, privacy and
+issue access before creating an issue. A durable marker prevents reposting
+after a timeout, even if GitHub's issue list has not shown the first request.
+
+The pilot CronJob is suspended. To prepare activation, provision a Secret
+`cao-sre-issue-github` in the `cao-sre` namespace through the approved secret
+management path. Supply a repository-scoped GitHub credential with Issues
+write access as `token`, the tracker numeric ID as `repository-id`, a random
+stable key of at least 32 bytes as `case-key`, and the earliest eligible
+completion time in Unix seconds as `activated-at`. The tracker needs a
+`sre-handoff` label. Keep the case key stable to preserve issue deduplication
+across restarts and rotations of the GitHub token. The CronJob has no Kubernetes
+service account token and reaches only the GitHub API and DNS.
+
+An operator can validate the transport from a trusted workstation with
+authenticated `gh`: run `python3 runtime/incident_issue.py --repo-id ID
+--synthetic --state-dir STATE_DIR` twice, keeping the same temporary state
+directory for both calls. Both runs must return the same private issue and
+the issue must contain only the case ID and three check results. This mode does
+not read cluster data and does not enqueue a crew run.
+
+A separate fix worker will take reviewed issues and prepare a draft patch for
+human review. Complete that cutover before enabling the scheduled exporter.
+A Project board can present the issues without changing the publisher.
+
 ## Isolated PR worker
 
 `cao-sre-pr-worker` runs every 15 minutes. It has an ephemeral checkout, no

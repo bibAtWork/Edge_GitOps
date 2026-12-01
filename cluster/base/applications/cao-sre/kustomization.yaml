@@ -9,6 +9,7 @@ resources:
   - securitypolicy.yaml
   - oidc-secret-referencegrant.yaml
   - pr-worker.yaml
+  - issue-worker.yaml
   - monitoring.yaml
 configMapGenerator:
   - name: cao-sre-code
@@ -53,6 +54,10 @@ configMapGenerator:
       - pr_merge.py=runtime/pr_merge.py
       - screener-pr-draft.md=profiles/screener-pr-draft.md
       - opencode-pr.json=runtime/opencode-pr.json
+  - name: cao-sre-issue-code
+    namespace: cao-sre
+    files:
+      - incident_issue.py=runtime/incident_issue.py
 generatorOptions:
   labels:
     app.kubernetes.io/part-of: cao-sre
