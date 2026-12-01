@@ -6,16 +6,26 @@ metadata:
     policies.kyverno.io/title: Restrict hostPath Volumes
     policies.kyverno.io/category: Best Practices
     policies.kyverno.io/severity: high
-    policies.kyverno.io/description: 'Application workloads must not mount host filesystem
-      paths. A hostPath volume escapes the container boundary: it can read host state
-      a pod has no business seeing, and a writable one can modify the node itself.'
+    policies.kyverno.io/description: 'A hostPath volume escapes the container boundary:
+      it can read host state a pod has no business seeing, and a writable one can modify
+      the node itself. Application namespaces may not mount any. The privileged namespaces
+      that must may mount only the host paths listed in the `allowed` variable.'
 spec:
+  # Audit, deliberately, while the allowlist is proven against live PolicyReports:
+  # a path a chart mounts that is missing below would otherwise deny that pod at
+  # its next restart, on a single node, with no second node to absorb it. Promote
+  # to Deny once `kubectl get policyreport -A` shows no restrict-hostpath-volumes
+  # failures.
   validationActions:
   - Audit
   evaluation:
     background:
       enabled: true
   matchConstraints:
+    # Still excluded: namespaces whose host paths come from upstream charts
+    # (Longhorn, Cilium, Falco, Flux, Kyverno, the upgrade controller) and have
+    # not been enumerated. Add each to `allowed` below, then remove it here --
+    # that is the remaining gap, not a decision that these are safe.
     namespaceSelector:
       matchExpressions:
       - key: kubernetes.io/metadata.name
@@ -24,10 +34,7 @@ spec:
         - longhorn-system
         - kube-system
         - falco
-        - monitoring-agents
         - cattle-system
-        - tailscale
-        - seaweedfs
         - flux-system
         - kyverno
     resourceRules:
@@ -40,6 +47,26 @@ spec:
       - UPDATE
       resources:
       - pods
+  variables:
+  # Per namespace, the host paths its pods may mount. `p/*` allows any path below
+  # `p`; every other entry matches exactly. A namespace not listed may mount none.
+  - name: allowed
+    expression: >-
+      {
+        'seaweedfs': ['/var/mnt/seaweedfs', '/var/mnt/seaweedfs/*'],
+        'tailscale': ['/dev/net/tun'],
+        'monitoring-agents': ['/', '/proc', '/sys', '/var/log/pods', '/var/log/audit/kube']
+      }
   validations:
-  - message: hostPath volumes are not permitted in application namespaces.
-    expression: object.spec.?volumes.orValue([]).all(v, !has(v.hostPath))
+  - message: hostPath volumes are limited to the paths allowed for this namespace
+      (see the `allowed` variable in restrict-hostpath-volumes).
+    # `..` is rejected outright: '/var/mnt/seaweedfs/../../etc' starts with an
+    # allowed prefix and the kubelet resolves it to /etc.
+    expression: >-
+      object.spec.?volumes.orValue([]).all(v, !has(v.hostPath) ||
+        (!v.hostPath.path.contains('..') &&
+         object.metadata.namespace in variables.allowed &&
+         variables.allowed[object.metadata.namespace].exists(p,
+           p.endsWith('/*')
+             ? v.hostPath.path.startsWith(p.substring(0, p.size() - 1))
+             : v.hostPath.path == p)))
