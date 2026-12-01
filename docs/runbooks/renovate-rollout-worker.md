@@ -101,13 +101,22 @@ whenever the branch or PR moves.
 3. Verify the pilot in an isolated copy using a test dependency and a failed
    required check. After a successful pilot, provision an SOPS-encrypted
    `renovate-repository-github` Secret in `cluster-maintainer` with key `token`.
-   The token needs repository read access to PRs, statuses and Actions runs,
-   plus Contents write for the squash-merge endpoint. Enable
-   `MAINTAINER_MODE=merge` through GitOps. Keep the token identity outside any
-   branch-protection bypass list.
+   Scope the fine-grained token to `bibAtWork/Edge_GitOps`. Grant Pull requests
+   read/write for PR feedback, Actions read and Commit statuses read for
+   evidence, and Contents read/write for squash merges. Keep the identity
+   outside branch-protection bypass lists.
 
-To pause cluster-managed merges, switch the CronJob to `audit` or suspend it
-through GitOps. The worker records an intent before requesting a merge. With a
+Set `MAINTAINER_MODE=review` to publish feedback, or `merge` to publish feedback
+and merge eligible updates. Both modes require the repository credential.
+The worker maintains one comment per Renovate PR and applies `human-review`
+when approval or a prerequisite is missing. It updates that comment when
+the decision changes and clears a label it applied once the PR qualifies.
+An existing operator-applied `human-review` label holds the PR until an
+operator clears it. GitHub comments contain the review reason. Internal
+rollout observations stay in cluster logs.
+
+To pause cluster-managed merges and keep feedback enabled, switch the CronJob
+to `review` through GitOps. The worker records an intent before requesting a merge. With a
 Project configured, the next run also reconciles merges and closures observed
 on GitHub. Keep raw CAO evidence in the cluster and rotate any optional
 credentials independently.

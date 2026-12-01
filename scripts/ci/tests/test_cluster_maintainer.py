@@ -71,14 +71,21 @@ class PilotTest(unittest.TestCase):
     @patch.object(worker, "reconcile")
     def test_runs_without_project_or_credentials(self, reconcile, _build_opener):
         self.assertEqual(worker.main(), 0)
-        github, audit, mode = reconcile.call_args.args
+        github, audit, mode, feedback = reconcile.call_args.args
         self.assertIsNone(github.token)
         self.assertIsInstance(audit, worker.JobAudit)
         self.assertEqual(mode, "audit")
+        self.assertIsNone(feedback)
 
     @patch.dict(os.environ, {"MAINTAINER_MODE": "merge"}, clear=True)
     @patch.object(worker, "reconcile")
     def test_merge_requires_a_repository_credential(self, reconcile):
+        self.assertEqual(worker.main(), 1)
+        reconcile.assert_not_called()
+
+    @patch.dict(os.environ, {"MAINTAINER_MODE": "review"}, clear=True)
+    @patch.object(worker, "reconcile")
+    def test_review_requires_a_repository_credential(self, reconcile):
         self.assertEqual(worker.main(), 1)
         reconcile.assert_not_called()
 
@@ -199,3 +206,75 @@ class PolicyTest(unittest.TestCase):
             f"{worker.SOURCE}/pulls/123/merge", {"sha": HEAD, "merge_method": "squash"}, "PUT",
         )
         audit.record.assert_called_with(123, HEAD, BASE, "merged (CI-only pilot)", HEAD)
+
+
+class FeedbackTest(unittest.TestCase):
+    def setUp(self):
+        self.github = Mock()
+        self.pr = renovate_pr()
+        self.comments = []
+        self.issue = f"{worker.SOURCE}/issues/123"
+        self.label = f"{worker.SOURCE}/labels/{worker.REVIEW_LABEL}"
+        self.label_exists = False
+        self.github.pages.side_effect = lambda path: iter(self.comments)
+        self.github.request.side_effect = self.api
+        self.feedback = worker.ReviewFeedback(self.github)
+
+    def api(self, path, payload=None, method=None):
+        if path == "/user":
+            return {"id": 29}
+        if path == f"{worker.SOURCE}/pulls/123":
+            return self.pr
+        if path == self.label:
+            if not self.label_exists:
+                raise worker.APIError("GitHub HTTP 404", 404)
+            return {"name": worker.REVIEW_LABEL}
+        if path == f"{worker.SOURCE}/labels":
+            self.label_exists = True
+        elif path == f"{self.issue}/comments":
+            self.comments.append({"id": 1, "user": {"id": 29}, **payload})
+        elif path == f"{worker.SOURCE}/issues/comments/1" and method == "PATCH":
+            self.comments[0]["body"] = payload["body"]
+        elif path == f"{self.issue}/labels":
+            self.pr["labels"].append({"name": worker.REVIEW_LABEL})
+        elif path == f"{self.issue}/labels/{worker.REVIEW_LABEL}" and method == "DELETE":
+            self.pr["labels"].remove({"name": worker.REVIEW_LABEL})
+        else:
+            self.fail(f"Unexpected API path {path}")
+
+    def test_repeat_hold_updates_one_comment_and_only_adds_label_once(self):
+        reason = "review pending (DNS reconciliation and CRD validation)"
+        self.feedback.sync(self.pr, reason)
+        self.feedback.sync(self.pr, reason)
+        self.assertEqual(len(self.comments), 1)
+        self.assertIn("Review pending (DNS reconciliation and CRD validation)", self.comments[0]["body"])
+        self.assertEqual(self.pr["labels"].count({"name": worker.REVIEW_LABEL}), 1)
+        self.assertTrue(self.label_exists)
+
+        self.feedback.sync(self.pr, "review pending (S3 bootstrap smoke test)")
+        self.assertEqual(len(self.comments), 1)
+        self.assertIn("S3 bootstrap smoke test", self.comments[0]["body"])
+        self.assertNotIn("DNS reconciliation", self.comments[0]["body"])
+
+    def test_eligible_update_clears_the_worker_label(self):
+        self.feedback.sync(self.pr, "waiting for healthy node-exporter baseline")
+        self.assertIn("Rollout verification is pending", self.comments[0]["body"])
+        self.assertNotIn("node-exporter baseline", self.comments[0]["body"])
+        self.assertEqual(self.feedback.sync(self.pr, "eligible"), "eligible")
+        self.assertNotIn({"name": worker.REVIEW_LABEL}, self.pr["labels"])
+        self.assertIn("verified this update", self.comments[0]["body"])
+
+    def test_existing_operator_label_stays_and_blocks_eligible_update(self):
+        self.pr["labels"].append({"name": worker.REVIEW_LABEL})
+        self.assertEqual(
+            self.feedback.sync(self.pr, "eligible"), "human review (operator requested review)",
+        )
+        self.assertIn({"name": worker.REVIEW_LABEL}, self.pr["labels"])
+        self.assertIn(":operator -->", self.comments[0]["body"])
+
+    def test_changed_head_leaves_existing_pr_feedback_untouched(self):
+        stale = renovate_pr()
+        stale["head"]["sha"] = "c" * 40
+        self.assertIsNone(self.feedback.sync(stale, "awaiting current CI and security approval"))
+        self.assertFalse(self.comments)
+        self.assertFalse(self.label_exists)
