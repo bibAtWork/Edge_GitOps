@@ -108,6 +108,21 @@ retries. Check the worker logs for `renovate_ci_retry_requested` and
 history. After the fifth retry fails, the PR remains subject to the same
 merge checks and review feedback.
 
+The **Renovate workload review** workflow tests exact Git revisions for
+ExternalDNS, AWS CLI, Keycloak Config CLI, Node Exporter, Dagster and
+OpenTelemetry. It accepts only the files and version fields defined by the
+component profile. Check the `Run the workload preflight` step for the result.
+The images run with synthetic credentials and fixtures on isolated Docker
+networks, and ExternalDNS schema validation uses a disposable Kubernetes API.
+
+The Dagster fixture runs a synthetic job against PostgreSQL. The collector
+fixture validates both deployed configurations and observes synthetic delivery
+through both collectors. ExternalDNS and Node Exporter compare rendered charts,
+AWS CLI exercises create and HEAD against disposable SeaweedFS, and the
+Keycloak CLI imports the same test realm twice. The preflight provides
+review evidence. Production rollout approval and the major-version hold
+remain separate.
+
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
 2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies

@@ -1,0 +1,61 @@
+name: Renovate workload review
+
+on:
+  pull_request:
+    branches: [ops/talos_linux]
+    paths:
+      - .github/workflows/renovate-workload-review.yml
+      - scripts/ci/renovate_*review.py
+      - scripts/ci/renovate_smoke.py
+      - scripts/ci/renovate_otel_probe.py
+      - scripts/ci/renovate_workflows.py
+      - scripts/ci/helm_artifacts.py
+      - scripts/ci/tests/test_renovate_workload_review.py
+      - cluster/base/applications/lakehouse/dagster.yaml
+      - cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml
+      - cluster/base/infrastructure/03-otel-collector/daemonset.yaml
+      - cluster/base/infrastructure/03-otel-collector/gateway-deployment.yaml
+      - cluster/base/infrastructure/08-external-dns/helmrelease.yaml
+      - cluster/base/infrastructure/26-keycloak/config-cli-job.yaml
+      - cluster/base/infrastructure/35-node-exporter/helmrelease.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Verify the exact workload update
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the manifest parser
+        run: pip install --quiet -r .github/renovate-coverage/requirements.txt
+      - name: Test the reviewer
+        run: python3 -m unittest scripts.ci.tests.test_renovate_workload_review
+      - name: Identify a Renovate workload update
+        if: github.event.pull_request.user.login == 'renovate[bot]'
+        id: profile
+        run: |
+          git merge-base --is-ancestor "$BASE" "$HEAD"
+          profile=$(python3 -m scripts.ci.renovate_workload_review --base "$BASE" --head "$HEAD" --identify) || {
+            rc=$?
+            if [ "$rc" = 2 ]; then exit 0; fi
+            exit "$rc"
+          }
+          echo "name=$profile" >> "$GITHUB_OUTPUT"
+      - uses: helm/kind-action@v1.15.2
+        if: steps.profile.outputs.name == 'external-dns'
+        with:
+          cluster_name: renovate-review
+      - name: Run the workload preflight
+        if: steps.profile.outputs.name != ''
+        run: |
+          python3 -m scripts.ci.renovate_workload_review --base "$BASE" --head "$HEAD" \
+            --kube-context kind-renovate-review
