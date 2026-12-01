@@ -433,14 +433,12 @@ def critical_version_changes(file: str, base_docs: List[Any],
 # ── Reference helpers ──────────────────────────────────────────────────────────
 
 def split_ref(ref: str) -> Tuple[str, str]:
-    """(repository, tag-or-digest). Handles registry:port and digests."""
-    if "@" in ref:
-        r, d = ref.split("@", 1)
-        return r, d
-    head, sep, tail = ref.rpartition(":")
+    """Return repository and the version tag, or the digest for an untagged pin."""
+    name, _, digest = ref.partition("@")
+    head, sep, tail = name.rpartition(":")
     if sep and head and "/" not in tail:
         return head, tail
-    return ref, ""
+    return name, digest
 
 
 # ── CVE scanning and the merge decision ────────────────────────────────────────
