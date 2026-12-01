@@ -25,6 +25,8 @@ PILOT_FILES = {
     ".github/renovate-coverage/package-lock.json",
 }
 HOLDS = {"major-update", "rollout-regression", "cvss-high"}
+REVIEW_LABEL = "human-review"
+REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
 REVIEW_PROFILES = {
     "cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml": "S3 bootstrap smoke test",
@@ -38,7 +40,9 @@ REVIEW_PROFILES = {
 
 
 class APIError(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -65,10 +69,10 @@ class GitHub:
             with self.opener.open(request, timeout=12) as response:
                 body = response.read()
         except HTTPError as exc:
-            raise APIError(f"GitHub HTTP {exc.code}") from None
+            raise APIError(f"GitHub HTTP {exc.code}", exc.code) from None
         except (URLError, TimeoutError):
             raise APIError("GitHub connection failed") from None
-        return json.loads(body)
+        return json.loads(body) if body else None
 
     def pages(self, path):
         separator = "&" if "?" in path else "?"
@@ -301,7 +305,76 @@ def strict_branch_checks(github):
                for rule in rules)
 
 
-def reconcile(github, audit, mode):
+class ReviewFeedback:
+    def __init__(self, github):
+        self.github = github
+        self.author = github.request("/user")["id"]
+        self.label_ready = False
+
+    def ensure_label(self):
+        if self.label_ready:
+            return
+        path = f"{SOURCE}/labels/{REVIEW_LABEL}"
+        try:
+            self.github.request(path)
+        except APIError as exc:
+            if exc.status != 404:
+                raise
+            try:
+                self.github.request(f"{SOURCE}/labels", {
+                    "name": REVIEW_LABEL,
+                    "color": "FBCA04",
+                    "description": "A Renovate update needs review before merging.",
+                })
+            except APIError as race:
+                if race.status != 422:
+                    raise
+                self.github.request(path)
+        self.label_ready = True
+
+    def sync(self, pr, outcome):
+        number = pr["number"]
+        current = self.github.request(f"{SOURCE}/pulls/{number}")
+        if current["state"] != "open" or not trusted_origin(current) or current["head"]["sha"] != pr["head"]["sha"]:
+            return None
+        previous_labels = {label["name"] for label in pr["labels"]}
+        labels = {label["name"] for label in current["labels"]}
+        if labels - {REVIEW_LABEL} != previous_labels - {REVIEW_LABEL} or current["draft"] != pr["draft"]:
+            return None
+        labeled = REVIEW_LABEL in labels
+
+        issue = f"{SOURCE}/issues/{number}"
+        note, ownership = None, "operator" if labeled else "managed"
+        for comment in self.github.pages(f"{issue}/comments"):
+            marker = REVIEW_MARKER.match(comment.get("body") or "")
+            if marker and (comment.get("user") or {}).get("id") == self.author:
+                note, ownership = comment, marker[1]
+                break
+
+        if outcome == "eligible" and not labeled and note is None:
+            return outcome
+        if outcome == "eligible" and labeled and ownership == "operator":
+            outcome = "human review (operator requested review)"
+        reason = "rollout verification is pending" if outcome == "waiting for healthy node-exporter baseline" else outcome
+        if outcome == "eligible":
+            message = "The cluster maintainer verified this update against its current review checks."
+        else:
+            message = f"**Cluster maintainer review**\n\n{reason[0].upper()}{reason[1:]}."
+        body = f"<!-- cluster-maintainer:human-review:{ownership} -->\n{message}"
+        if note is None:
+            self.github.request(f"{issue}/comments", {"body": body})
+        elif note["body"] != body:
+            self.github.request(f"{SOURCE}/issues/comments/{note['id']}", {"body": body}, "PATCH")
+
+        if outcome == "eligible" and labeled:
+            self.github.request(f"{issue}/labels/{REVIEW_LABEL}", method="DELETE")
+        elif outcome != "eligible" and not labeled:
+            self.ensure_label()
+            self.github.request(f"{issue}/labels", {"labels": [REVIEW_LABEL]})
+        return outcome
+
+
+def reconcile(github, audit, mode, feedback=None):
     base = branch_head(github)
     pull = f"{SOURCE}/pulls"
     seen = set()
@@ -318,8 +391,11 @@ def reconcile(github, audit, mode):
         outcome, version = classify(github, pr, base)
         seen.add(number)
         head = pr["head"]["sha"]
-        decisions[outcome] = decisions.get(outcome, 0) + 1
-        audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
+        if feedback and (outcome != "eligible" or mode == "review"):
+            outcome = feedback.sync(pr, outcome)
+        if outcome:
+            decisions[outcome] = decisions.get(outcome, 0) + 1
+            audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
         if outcome != "eligible" or mode != "merge":
             continue
         current = github.request(f"{pull}/{number}")
@@ -329,15 +405,29 @@ def reconcile(github, audit, mode):
         ):
             continue
         if version and not strict_branch_checks(github):
-            audit.record(number, head, base, "waiting for up-to-date branch protection")
+            hold = "waiting for up-to-date branch protection"
+            audit.record(number, head, base, hold)
+            if feedback:
+                feedback.sync(current, hold)
             continue
         images = node_exporter.snapshot(base) if version else None
         if version and not images:
-            audit.record(number, head, base, "waiting for healthy node-exporter baseline")
+            hold = "waiting for healthy node-exporter baseline"
+            audit.record(number, head, base, hold)
+            if feedback:
+                feedback.sync(current, hold)
             continue
         if version and branch_head(github) != base:
             audit.record(number, head, base, "base changed during rollout preflight")
             continue
+        if feedback:
+            outcome = feedback.sync(current, "eligible")
+            if outcome != "eligible":
+                if outcome:
+                    audit.record(number, head, base, outcome)
+                continue
+            if branch_head(github) != base:
+                continue
         audit.record(number, head, base, "merge requested")
         merged = github.request(f"{pull}/{number}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
         if not merged.get("merged"):
@@ -378,7 +468,7 @@ def main():
     repository_token = os.environ.get("REPOSITORY_TOKEN")
     project = os.environ.get("MAINTAINER_PROJECT")
     try:
-        if mode not in {"audit", "merge"} or (mode == "merge" and not repository_token):
+        if mode not in {"audit", "review", "merge"} or (mode != "audit" and not repository_token):
             raise ValueError
         repository = GitHub(repository_token)
         audit = JobAudit()
@@ -388,7 +478,8 @@ def main():
             if project_number < 1 or not project_token:
                 raise ValueError
             audit = AuditProject(GitHub(project_token), project_number)
-        reconcile(repository, audit, mode)
+        feedback = None if mode == "audit" else ReviewFeedback(repository)
+        reconcile(repository, audit, mode, feedback)
     except APIError as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
         return 1
