@@ -71,13 +71,25 @@ to a draft item per PR, including the reviewed revisions and merge commit.
 Project editors can edit draft items. The GitHub PR timeline and Actions history
 retain independent evidence of merges.
 
-The pilot can merge modifications limited to the Renovate coverage npm
-manifest and lockfile. It requires successful CI and Trivy for the reviewed
-head and base, a clean GitHub merge state and a rebase onto that base. A
-lockfile change also needs npm audit to pass. The worker holds changes to live
-workloads for review until each rollout and rollback can be verified. Explicit
-review holds, major updates and existing HIGH or CRITICAL image findings
-also prevent a merge. Approval applies to a single PR revision and expires
+The pilot can merge Renovate coverage npm updates and same-major updates to
+the node-exporter Helm chart. It requires successful CI for the exact head
+and base, a clean GitHub merge state and a rebase onto that base. Coverage
+updates also require the image gate and npm audit when the lockfile changes.
+
+A `manual-review` label routes a PR to component-specific checks. For
+node-exporter, CI verifies that the PR changes only the chart version, then
+renders both versions with the repository values and pinned Kubernetes version.
+The two renders must produce the same DaemonSet, Service and ServiceAccount
+configuration apart from chart and application version labels. The worker
+needs a healthy Flux and node-exporter baseline before merging. It then
+verifies Flux applied the merge revision, Helm deployed the attested chart
+version and the DaemonSet finished rolling with the same images. Flux Helm
+remediation handles failed upgrades. The worker reports a verification failure
+in its audit log. Reverting the Git change remains an operator action.
+
+Other components stay open with the outstanding verification requirement
+recorded in the audit. Major updates, rollout-regression holds and existing
+HIGH or CRITICAL image findings still prevent merges. An approval expires
 whenever the branch or PR moves.
 
 1. Check that a scheduled audit run completes and reports a reason for each

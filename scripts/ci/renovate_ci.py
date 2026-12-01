@@ -86,9 +86,9 @@ def pr_state(number):
     return json.loads(git_hub("pr", "view", str(number), "-R", REPO, "--json", fields))
 
 
-def require_same_pr(number, head, base):
+def require_same_pr(number, head, base, reviewed_chart=False):
     pr = pr_state(number)
-    blocked = review_reason(pr)
+    blocked = review_reason(pr, reviewed_chart)
     if blocked:
         raise SystemExit(f"Merge blocked: {blocked}")
     if pr["state"] != "OPEN" or pr["headRefOid"] != head or pr["baseRefOid"] != base:
@@ -103,11 +103,12 @@ def main():
     parser.add_argument("--base", required=True, help="Exact target branch head examined by the scan")
     parser.add_argument("--wait", type=int, default=0, metavar="SECONDS")
     parser.add_argument("--retry-interrupted", action="store_true")
+    parser.add_argument("--reviewed-chart", action="store_true", help="Require a manual-review chart candidate")
     args = parser.parse_args()
     if any(not re.fullmatch(r"[0-9a-f]{40}", value) for value in (args.head, args.base)):
         parser.error("head and base must be full commit SHAs")
 
-    pr = require_same_pr(args.pr, args.head, args.base)
+    pr = require_same_pr(args.pr, args.head, args.base, args.reviewed_chart)
     files = json.loads(git_hub("api", "--paginate", "--slurp",
                               f"repos/{REPO}/pulls/{args.pr}/files?per_page=100"))
     changed = {path for page in files for item in page
@@ -127,12 +128,12 @@ def main():
         print(json.dumps({"pr": args.pr, "head": args.head, "waiting": waiting, "failed": failed,
                           "interrupted": interrupted}), flush=True)
         if not (waiting or failed or interrupted):
-            require_same_pr(args.pr, args.head, args.base)
+            require_same_pr(args.pr, args.head, args.base, args.reviewed_chart)
             return 0
         if failed or (interrupted and not args.retry_interrupted):
             return 1
         if interrupted:
-            require_same_pr(args.pr, args.head, args.base)
+            require_same_pr(args.pr, args.head, args.base, args.reviewed_chart)
             for run_id in set(interrupted.values()) - restarted:
                 git_hub("run", "rerun", str(run_id), "-R", REPO)
                 restarted.add(run_id)

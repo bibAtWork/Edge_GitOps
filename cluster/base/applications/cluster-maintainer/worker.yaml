@@ -9,6 +9,7 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: renovate-cluster-maintainer
+  namespace: cluster-maintainer
 spec:
   schedule: "*/15 * * * *"
   concurrencyPolicy: Forbid
@@ -17,14 +18,14 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 240
+      activeDeadlineSeconds: 780
       template:
         metadata:
           labels:
             app.kubernetes.io/name: renovate-cluster-maintainer
         spec:
           restartPolicy: Never
-          automountServiceAccountToken: false
+          serviceAccountName: rollout-reader
           securityContext:
             runAsNonRoot: true
             runAsUser: 65534
@@ -64,6 +65,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: cluster-maintainer-isolation
+  namespace: cluster-maintainer
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -72,11 +74,13 @@ apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
   name: renovate-maintainer-github
+  namespace: cluster-maintainer
 spec:
   endpointSelector:
     matchLabels:
       app.kubernetes.io/name: renovate-cluster-maintainer
   egress:
+    - toEntities: [kube-apiserver]
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: kube-system

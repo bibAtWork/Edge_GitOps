@@ -14,13 +14,17 @@ INVENTORIES = {"flux-system", "operators-ready", "config"}
 PR_FIELDS = "number,author,baseRefName,isCrossRepository,state,labels,isDraft,mergeStateStatus,mergeCommit"
 
 
-def review_reason(pr):
+def review_reason(pr, reviewed_chart=False):
     author = pr.get("author") or {}
     if author.get("is_bot") is not True or author.get("login") not in {"app/renovate", "renovate[bot]"}:
         return "not a Renovate PR"
     if pr.get("baseRefName") != BRANCH or pr.get("isCrossRepository") is not False:
         return "not an update to the deployment branch from this repository"
     labels = {label["name"] for label in pr.get("labels", [])}
+    if reviewed_chart and "manual-review" not in labels:
+        return "chart review does not match the current labels"
+    if reviewed_chart:
+        labels.remove("manual-review")
     if labels & {"manual-review", "major-update", "rollout-regression"}:
         return "held for human review"
     if not labels & {"minor-update", "security"}:
