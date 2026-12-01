@@ -24,7 +24,9 @@ PILOT_FILES = {
     ".github/renovate-coverage/package.json",
     ".github/renovate-coverage/package-lock.json",
 }
-HOLDS = {"major-update", "rollout-regression", "cvss-high"}
+OPA_WORKFLOW = ".github/workflows/rbac-guardrail.yml"
+OPA_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
+HOLDS = {"major-update", "rollout-regression"}
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
@@ -244,6 +246,29 @@ def policy_hold(pr):
         return "human review (another merge owner)"
 
 
+def ci_only_update(files):
+    if not files or any(entry["status"] != "modified" for entry in files):
+        return False
+    paths = {entry["filename"] for entry in files}
+    if paths <= PILOT_FILES:
+        return True
+    if len(files) != 1 or paths != {OPA_WORKFLOW}:
+        return False
+    lines = (files[0].get("patch") or "").splitlines()
+    changes = [line for line in lines if line.startswith(("+", "-"))]
+    if len(changes) != 2 or changes[0][0] != "-" or changes[1][0] != "+":
+        return False
+    first_change = lines.index(changes[0])
+    if lines[first_change - 2:first_change] != ["       - name: Install OPA", "         run: |"]:
+        return False
+    old = OPA_VERSION_LINE.fullmatch(changes[0])
+    new = OPA_VERSION_LINE.fullmatch(changes[1])
+    if not old or not new:
+        return False
+    old_version, new_version = (tuple(map(int, match.groups())) for match in (old, new))
+    return old_version[0] == new_version[0] and new_version > old_version
+
+
 def decision(github, pr, base):
     if hold := policy_hold(pr):
         return hold
@@ -251,9 +276,7 @@ def decision(github, pr, base):
     if not approval(github, number, head, base):
         return "awaiting current CI and security approval"
     files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
-    if not files or any(
-        entry["filename"] not in PILOT_FILES or entry["status"] != "modified" for entry in files
-    ):
+    if not ci_only_update(files):
         return "human review (no verified workload rollout in pilot)"
     return merge_readiness(github, pr, base)
 
@@ -404,7 +427,7 @@ def reconcile(github, audit, mode, feedback=None):
             or classify(github, current, base) != ("eligible", version) or branch_head(github) != base
         ):
             continue
-        if version and not strict_branch_checks(github):
+        if not strict_branch_checks(github):
             hold = "waiting for up-to-date branch protection"
             audit.record(number, head, base, hold)
             if feedback:

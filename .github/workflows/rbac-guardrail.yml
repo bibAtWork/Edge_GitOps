@@ -6,6 +6,7 @@ on:
     paths:
       - 'policy/**'
       - 'cluster/base/infrastructure/26-keycloak/rbac-groups.json'
+      - '.github/workflows/rbac-guardrail.yml'
 
 permissions:
   contents: read

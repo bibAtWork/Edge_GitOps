@@ -20,7 +20,8 @@ PATH_SCOPED = {
         "cluster/base/infrastructure/19-kyverno/policies/verify-flux-images.yaml",
         WORKFLOW_DIR + "flux-image-signatures.yml",
     ),
-    "rbac-guardrail.yml": ("policy/*", "cluster/base/infrastructure/26-keycloak/rbac-groups.json"),
+    "rbac-guardrail.yml": ("policy/*", "cluster/base/infrastructure/26-keycloak/rbac-groups.json",
+                          WORKFLOW_DIR + "rbac-guardrail.yml"),
     "talos-image-check.yml": (
         "cluster/overlays/*/talos-machineconfigs/*",
         "cluster/base/infrastructure/15-system-upgrade-controller/*",

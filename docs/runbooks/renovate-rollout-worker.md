@@ -69,8 +69,9 @@ to a draft item per PR, including the reviewed revisions and merge commit.
 Project editors can edit draft items. The GitHub PR timeline and Actions history
 retain independent evidence of merges.
 
-The pilot can merge Renovate coverage npm updates and same-major updates to
-the node-exporter Helm chart. It requires successful CI for the exact head
+The pilot can merge Renovate coverage npm updates, version-only updates to
+the OPA CLI used by the RBAC guardrail, and same-major updates to the
+node-exporter Helm chart. It requires successful CI for the exact head
 and base, a clean GitHub merge state and a rebase onto that base. Coverage
 updates also require the image gate and npm audit when the lockfile changes.
 
@@ -86,9 +87,11 @@ remediation handles failed upgrades. The worker reports a verification failure
 in its audit log. Reverting the Git change remains an operator action.
 
 Other components stay open with the outstanding verification requirement
-recorded in the audit. Major updates, rollout-regression holds and existing
-HIGH or CRITICAL image findings still prevent merges. An approval expires
-whenever the branch or PR moves.
+recorded in the audit. Major updates and rollout-regression holds prevent
+merges. The image gate withholds approval when the proposed image has a
+higher maximum HIGH or CRITICAL CVSS than the base image. A `cvss-high`
+label records remaining findings for review. An approval expires whenever
+the branch or PR moves.
 
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
