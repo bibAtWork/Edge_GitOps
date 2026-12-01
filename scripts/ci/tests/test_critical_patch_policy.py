@@ -141,6 +141,25 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         self.assertFalse(verdict["merge"])
         self.assertIn("requires review under the version policy", verdict["blockers"][0])
 
+    def test_pinned_tag_and_digest_are_ordered_without_changing_the_scan_target(self):
+        repository = "docker.io/dagster/dagster-k8s"
+        old = f"{repository}:1.13.30@sha256:" + "a" * 64
+        new = f"{repository}:1.13.31@sha256:" + "b" * 64
+        pair = {"old": old, "new": new, "kind": "static", "path": "Deployment/dagster"}
+        with patch.object(GATE, "scan_image", return_value=8.8) as scan, \
+                patch.object(GATE, "better_candidate", return_value=(True, "no better tag")):
+            verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update"])
+        self.assertTrue(verdict["merge"])
+        self.assertTrue(verdict["still_high"])
+        self.assertEqual([call.args[0] for call in scan.call_args_list], [old, new])
+
+    def test_reference_preserves_digest_only_pins_and_registry_ports(self):
+        repo = "registry.example:5000/team/image"
+        digest = "sha256:" + "c" * 64
+        self.assertEqual(GATE.split_ref(f"{repo}:1.2.3@{digest}"), (repo, "1.2.3"))
+        self.assertEqual(GATE.split_ref(f"{repo}@{digest}"), (repo, digest))
+        self.assertEqual(GATE.split_ref(repo), (repo, ""))
+
     def test_vectorchord_image_gate_orders_minor_and_blocks_major(self):
         old = "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1"
         pair = {"old": old, "new": "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.2.0",
