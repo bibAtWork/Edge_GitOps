@@ -1,18 +1,22 @@
 from copy import deepcopy
-from pathlib import Path
 import unittest
 
 import yaml
 
-from scripts.ci.renovate_chart_review import MANIFEST, normalize, validate_upgrade
+from scripts.ci.renovate_chart_review import normalize, validate_upgrade
 
 
-ROOT = Path(__file__).resolve().parents[3]
+RELEASE = {
+    "spec": {
+        "chart": {"spec": {"version": "5.1.0"}},
+        "values": {"image": {"tag": "v1.13.1"}},
+    },
+}
 
 
 class ReviewedChartTest(unittest.TestCase):
     def test_same_major_version_only(self):
-        previous = yaml.safe_load((ROOT / MANIFEST).read_text(encoding="utf-8"))
+        previous = deepcopy(RELEASE)
         after = deepcopy(previous)
         after["spec"]["chart"]["spec"]["version"] = "5.2.0"
         self.assertEqual(validate_upgrade(previous, after), "5.2.0")
@@ -21,7 +25,7 @@ class ReviewedChartTest(unittest.TestCase):
             validate_upgrade(previous, after)
 
     def test_major_remains_held(self):
-        previous = yaml.safe_load((ROOT / MANIFEST).read_text(encoding="utf-8"))
+        previous = deepcopy(RELEASE)
         after = deepcopy(previous)
         after["spec"]["chart"]["spec"]["version"] = "6.0.0"
         with self.assertRaisesRegex(ValueError, "same-major"):
