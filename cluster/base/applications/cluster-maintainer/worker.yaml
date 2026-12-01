@@ -38,7 +38,7 @@ spec:
               command: [python3, -B, /worker/maintainer.py]
               env:
                 - name: MAINTAINER_MODE
-                  value: audit
+                  value: merge
                 - name: MAINTAINER_PROJECT
                   value: ""
                 - name: PROJECT_TOKEN
@@ -46,7 +46,7 @@ spec:
                     secretKeyRef: {name: renovate-project-github, key: token, optional: true}
                 - name: REPOSITORY_TOKEN
                   valueFrom:
-                    secretKeyRef: {name: renovate-repository-github, key: token, optional: true}
+                    secretKeyRef: {name: renovate-repository-github, key: token}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
                 limits: {cpu: 200m, memory: 128Mi}

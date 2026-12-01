@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - worker.yaml
   - rollout-reader.yaml
+  - ../../secrets/renovate-repository-github
 configMapGenerator:
   - name: cluster-maintainer-code
     namespace: cluster-maintainer
