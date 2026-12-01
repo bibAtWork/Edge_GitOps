@@ -1,0 +1,79 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 0},
+      "id": 1, "title": "Node exporter targets", "type": "stat",
+      "targets": [{"expr": "sum(up{job=\"node-exporter\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 8, "y": 0},
+      "id": 2, "title": "CPU busy", "type": "stat",
+      "targets": [{"expr": "100*(1-avg(rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m])))", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 16, "y": 0},
+      "id": 3, "title": "Memory used", "type": "stat",
+      "targets": [{"expr": "100*(1-node_memory_MemAvailable_bytes{job=\"node-exporter\"}/node_memory_MemTotal_bytes{job=\"node-exporter\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 4, "title": "CPU busy by core", "type": "timeseries",
+      "targets": [{"expr": "100*(1-rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m]))", "refId": "A", "legendFormat": "{{cpu}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 5, "title": "Memory used", "type": "timeseries",
+      "targets": [{"expr": "node_memory_MemTotal_bytes{job=\"node-exporter\"}-node_memory_MemAvailable_bytes{job=\"node-exporter\"}", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 6, "title": "Filesystem used", "type": "timeseries",
+      "targets": [{"expr": "100*(1-node_filesystem_avail_bytes{job=\"node-exporter\",fstype!~\"tmpfs|overlay\"}/node_filesystem_size_bytes{job=\"node-exporter\",fstype!~\"tmpfs|overlay\"})", "refId": "A", "legendFormat": "{{mountpoint}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "Bps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 7, "title": "Top disk throughput", "type": "timeseries",
+      "targets": [{"expr": "topk(5,sum by(device)(rate(node_disk_read_bytes_total{job=\"node-exporter\"}[5m])+rate(node_disk_written_bytes_total{job=\"node-exporter\"}[5m])))", "refId": "A", "legendFormat": "{{device}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "Bps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 20},
+      "id": 8, "title": "Top network throughput", "type": "timeseries",
+      "targets": [{"expr": "topk(5,sum by(device)(rate(node_network_receive_bytes_total{job=\"node-exporter\"}[5m])+rate(node_network_transmit_bytes_total{job=\"node-exporter\"}[5m])))", "refId": "A", "legendFormat": "{{device}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 20},
+      "id": 9, "title": "CPU pressure", "type": "timeseries",
+      "targets": [{"expr": "100*rate(node_pressure_cpu_waiting_seconds_total{job=\"node-exporter\"}[5m])", "refId": "A"}]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": ["node-exporter", "infrastructure"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "title": "Node Exporter Full",
+  "uid": "rYdddlPWk",
+  "version": 1
+}
