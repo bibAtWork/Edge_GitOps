@@ -11,3 +11,4 @@ resources:
 
   - ../sre-agent
   - ../cao-sre
+  - ../cluster-maintainer

@@ -7,11 +7,11 @@ spec:
     matchExpressions:
       - key: reserved.ingress
         operator: DoesNotExist
-      # Lakehouse and Kubescape have L7 DNS rules so Cilium can learn the IPs
+      # These namespaces have L7 DNS rules so Cilium can learn the IPs
       # for their toFQDNs policies. An overlapping L4 rule bypasses the proxy.
       - key: io.kubernetes.pod.namespace
         operator: NotIn
-        values: [lakehouse, kubescape]
+        values: [lakehouse, kubescape, cluster-maintainer]
   egress:
     - toEndpoints:
         - matchLabels:

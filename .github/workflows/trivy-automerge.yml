@@ -70,6 +70,7 @@ jobs:
     outputs:
       approved: ${{ steps.decision.outputs.should_merge }}
       scanned_base: ${{ steps.decision.outputs.scanned_base }}
+      still_high: ${{ steps.decision.outputs.still_high }}
 
     steps:
       - name: Checkout PR head
@@ -216,7 +217,7 @@ jobs:
           fi
 
   merge:
-    name: Merge CI-verified Renovate update
+    name: Verify Renovate update for merge
     needs: trivy-gate
     if: needs.trivy-gate.outputs.approved == 'true' && github.base_ref == 'ops/talos_linux'
     runs-on: ubuntu-latest
@@ -225,13 +226,14 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
+      statuses: write
     steps:
       - name: Load CI guard from the scanned base
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.trivy-gate.outputs.scanned_base }}
           persist-credentials: false
-      - name: Wait for successful CI and merge the checked commit
+      - name: Wait for successful CI for the checked commit
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -240,5 +242,31 @@ jobs:
         run: |
           python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
             --wait 600 --retry-interrupted
+      - name: Merge with the existing GitHub Actions worker
+        if: vars.RENOVATE_MERGE_OWNER != 'cluster'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
             --subject "chore(deps): auto-merge CI-gated update" --delete-branch
+      - name: Attest the checked head and base for the cluster worker
+        if: vars.RENOVATE_MERGE_OWNER == 'cluster' && needs.trivy-gate.outputs.still_high == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
+        run: |
+          git fetch origin "$HEAD_SHA"
+          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- .github/renovate-coverage/package-lock.json; then
+            lock_dir=$(mktemp -d)
+            for file in package.json package-lock.json; do
+              git show "$HEAD_SHA:.github/renovate-coverage/$file" > "$lock_dir/$file"
+            done
+            npm audit --prefix "$lock_dir" --omit=dev --audit-level=moderate --ignore-scripts
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=success -f context="renovate/verified/$BASE_SHA" \
+            -f description='Exact-head CI and image gate passed' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"

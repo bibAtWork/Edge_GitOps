@@ -52,3 +52,50 @@ deployment and a defined smoke check. Talos and Kubernetes upgrades, storage,
 databases and changes with migrations need an explicit rollback procedure.
 Keep one merge owner for each PR when handing a pilot update from the Trivy
 workflow to a rollout worker.
+
+## Cluster maintainer pilot
+
+The `cluster-maintainer/renovate-cluster-maintainer` CronJob checks the
+deployment branch every 15 minutes. It starts in `audit` mode and reads the
+public repository anonymously. Each run logs a structured decision for every
+reviewed PR and a scan summary. Find them in the CronJob's pod logs and in
+VictoriaLogs under namespace `cluster-maintainer`. Kubernetes keeps the last
+eight successful Jobs. For repositories with authenticated read requirements,
+or if anonymous traffic reaches GitHub's shared limit, provision the optional
+`renovate-repository-github` Secret with a repository read credential.
+
+To add a private GitHub Project later, set `MAINTAINER_PROJECT` to the number
+of a private Project under `bibAtWork` and provision the
+`renovate-project-github` Secret. The worker will then append decision changes
+to a draft item per PR, including the reviewed revisions and merge commit.
+Project editors can edit draft items. The GitHub PR timeline and Actions history
+retain independent evidence of merges.
+
+The pilot can merge modifications limited to the Renovate coverage npm
+manifest and lockfile. It requires successful CI and Trivy for the reviewed
+head and base, a clean GitHub merge state and a rebase onto that base. A
+lockfile change also needs npm audit to pass. The worker holds changes to live
+workloads for review until each rollout and rollback can be verified. Explicit
+review holds, major updates and existing HIGH or CRITICAL image findings
+also prevent a merge. Approval applies to a single PR revision and expires
+whenever the branch or PR moves.
+
+1. Check that a scheduled audit run completes and reports a reason for each
+   open Renovate PR.
+2. Keep branch protection with required checks and up-to-date branches. Set
+   the `Edge_GitOps` Actions variable `RENOVATE_MERGE_OWNER` to `cluster`.
+   Drain earlier GitHub merge jobs. A fresh Trivy workflow can then attest
+   successful CI and security checks for the exact base and PR head.
+3. Verify the pilot in an isolated copy using a test dependency and a failed
+   required check. After a successful pilot, provision an SOPS-encrypted
+   `renovate-repository-github` Secret in `cluster-maintainer` with key `token`.
+   The token needs repository read access to PRs, statuses and Actions runs,
+   plus Contents write for the squash-merge endpoint. Enable
+   `MAINTAINER_MODE=merge` through GitOps. Keep the token identity outside any
+   branch-protection bypass list.
+
+To pause cluster-managed merges, switch the CronJob to `audit` or suspend it
+through GitOps. The worker records an intent before requesting a merge. With a
+Project configured, the next run also reconciles merges and closures observed
+on GitHub. Keep raw CAO evidence in the cluster and rotate any optional
+credentials independently.
