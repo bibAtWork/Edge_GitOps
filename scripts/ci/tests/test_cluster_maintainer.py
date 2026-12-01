@@ -105,6 +105,28 @@ class PilotTest(unittest.TestCase):
 
 
 class PolicyTest(unittest.TestCase):
+    def test_isolated_preflight_requires_the_exact_run_and_successful_test_step(self):
+        github = Mock()
+        run = {
+            "id": 21, "run_attempt": 2, "path": ".github/workflows/renovate-workload-review.yml",
+            "head_sha": HEAD, "head_repository": {"full_name": worker.REPO},
+            "event": "pull_request", "status": "completed", "conclusion": "success",
+            "actor": {"login": "renovate[bot]"},
+            "pull_requests": [{"number": 123, "base": {"ref": worker.BRANCH, "sha": BASE},
+                               "head": {"sha": HEAD}}],
+        }
+        step = {"name": "Run the workload preflight", "conclusion": "success"}
+        job = {"name": "Verify the exact workload update", "conclusion": "success", "steps": [step]}
+        files = [{"filename": "cluster/base/applications/lakehouse/dagster.yaml", "status": "modified"}]
+        github.pages.side_effect = [[run], [job], files]
+        self.assertEqual(worker.workload_preflight(github, renovate_pr(), BASE), "dagster")
+        github.pages.assert_any_call(f"{worker.SOURCE}/actions/runs/21/attempts/2/jobs", "jobs")
+        github.pages.side_effect = [[run]]
+        self.assertIsNone(worker.workload_preflight(github, renovate_pr(), "c" * 40))
+        step["conclusion"] = "skipped"
+        github.pages.side_effect = [[run], [job]]
+        self.assertIsNone(worker.workload_preflight(github, renovate_pr(), BASE))
+
     def test_only_the_install_opa_version_can_change(self):
         diff = ("@@ -35,7 +35,7 @@\n       - name: Install OPA\n         run: |\n"
                 "-          VERSION=v1.22.4\n+          VERSION=v1.23.0\n")
