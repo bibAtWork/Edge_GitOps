@@ -145,16 +145,138 @@ groups:
     subGroups:
       - name: viewer
   - name: maintainer
+    realmRoles:
+      - mfa-required
     subGroups:
       - name: app-operator
       - name: mh0794-admin
   - name: owner
+    realmRoles:
+      - mfa-required
     subGroups:
       - name: platform-admin
   - name: self-service
     attributes:
       description:
         - "Public self-registration. Read-only, own content only. Never grant this group anything by adding permissions to it -- add a real tier instead."
+
+# ── Second factor for the privileged tiers ─────────────────────────────────
+# owner (which holds platform-admin, bound to cluster-admin) and maintainer had
+# nothing but a password and brute-force throttling between the public internet
+# and Argo Workflows, Grafana, Hubble and the API server's OIDC login.
+#
+# The mfa-required realm role is granted to those two groups and inherited by
+# their subgroups -- Keycloak's hasRole() includes roles from parent groups, read
+# from the 26.8.2 jars rather than assumed. The browser-mfa flow below keys on that
+# role, so a new subgroup of owner or maintainer is covered without touching it.
+#
+# The flow is Keycloak's default browser flow with one change: for mfa-required
+# users the OTP form is REQUIRED, and it is a CONDITIONAL subflow so it applies only
+# to them. A user holding the role who has no OTP yet is walked through enrolling on
+# their next login -- required means "set one up", not "locked out". Everyone else
+# keeps the default behaviour (OTP only if already enrolled) through the second
+# subflow, whose negated role condition stops it prompting a role holder twice.
+#
+# Scope, deliberately: this covers username-and-password sign-in, which is what the
+# finding was about. A login through the Google identity provider never reaches this
+# flow; that path is protected by Google's own sign-in.
+#
+# To roll back, set browserFlow: browser. Deleting the line leaves the realm bound to
+# browser-mfa, since an unstated value is left as Keycloak has it.
+roles:
+  realm:
+    - name: mfa-required
+      description: Must present a second factor at password login. Granted to the owner and maintainer groups; do not assign to users.
+
+browserFlow: browser-mfa
+
+authenticationFlows:
+  - alias: browser-mfa
+    description: Default browser flow, plus a required OTP for the mfa-required role.
+    providerId: basic-flow
+    topLevel: true
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: auth-cookie
+        authenticatorFlow: false
+        requirement: ALTERNATIVE
+        priority: 10
+        userSetupAllowed: false
+      - authenticatorFlow: true
+        flowAlias: browser-mfa forms
+        requirement: ALTERNATIVE
+        priority: 20
+        userSetupAllowed: false
+  - alias: browser-mfa forms
+    description: Username, password and the second factor.
+    providerId: basic-flow
+    topLevel: false
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: auth-username-password-form
+        authenticatorFlow: false
+        requirement: REQUIRED
+        priority: 10
+        userSetupAllowed: false
+      - authenticatorFlow: true
+        flowAlias: browser-mfa required otp
+        requirement: CONDITIONAL
+        priority: 20
+        userSetupAllowed: false
+      - authenticatorFlow: true
+        flowAlias: browser-mfa optional otp
+        requirement: CONDITIONAL
+        priority: 30
+        userSetupAllowed: false
+  - alias: browser-mfa required otp
+    description: OTP is mandatory for holders of mfa-required.
+    providerId: basic-flow
+    topLevel: false
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: conditional-user-role
+        authenticatorFlow: false
+        authenticatorConfig: mfa-required-holder
+        requirement: REQUIRED
+        priority: 10
+        userSetupAllowed: false
+      - authenticator: auth-otp-form
+        authenticatorFlow: false
+        requirement: REQUIRED
+        priority: 20
+        userSetupAllowed: false
+  - alias: browser-mfa optional otp
+    description: Everyone else keeps the default -- OTP only when already enrolled.
+    providerId: basic-flow
+    topLevel: false
+    builtIn: false
+    authenticationExecutions:
+      - authenticator: conditional-user-role
+        authenticatorFlow: false
+        authenticatorConfig: mfa-required-not-holder
+        requirement: REQUIRED
+        priority: 10
+        userSetupAllowed: false
+      - authenticator: conditional-user-configured
+        authenticatorFlow: false
+        requirement: REQUIRED
+        priority: 20
+        userSetupAllowed: false
+      - authenticator: auth-otp-form
+        authenticatorFlow: false
+        requirement: REQUIRED
+        priority: 30
+        userSetupAllowed: false
+
+authenticatorConfig:
+  - alias: mfa-required-holder
+    config:
+      condUserRole: mfa-required
+      negate: "false"
+  - alias: mfa-required-not-holder
+    config:
+      condUserRole: mfa-required
+      negate: "true"
 
 # ── Clients ──────────────────────────────────────────────────────────────────
 # Declared here rather than created by setup-job.yaml's Python.
