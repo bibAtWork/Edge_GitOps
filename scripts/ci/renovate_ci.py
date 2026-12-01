@@ -2,7 +2,6 @@
 """Require successful GitHub Actions runs for the exact Renovate PR head."""
 
 import argparse
-from fnmatch import fnmatchcase
 import json
 import re
 import subprocess
@@ -10,57 +9,10 @@ import time
 from urllib.parse import urlencode
 
 from scripts.ci.renovate_rollout import BRANCH, REPO, review_reason
+from scripts.ci.renovate_workflows import latest_runs, matching_runs, required_workflows
 
 
-WORKFLOW_DIR = ".github/workflows/"
-ALWAYS = {"gitops-lint.yml", "kubeconform.yml", "gitleaks.yml", "opa-log-mask.yml"}
-PATH_SCOPED = {
-    "flux-image-signatures.yml": (
-        "cluster/overlays/1-node/flux-system/gotk-components.yaml",
-        "cluster/base/infrastructure/19-kyverno/policies/verify-flux-images.yaml",
-        WORKFLOW_DIR + "flux-image-signatures.yml",
-    ),
-    "rbac-guardrail.yml": ("policy/*", "cluster/base/infrastructure/26-keycloak/rbac-groups.json",
-                          WORKFLOW_DIR + "rbac-guardrail.yml"),
-    "talos-image-check.yml": (
-        "cluster/overlays/*/talos-machineconfigs/*",
-        "cluster/base/infrastructure/15-system-upgrade-controller/*",
-        WORKFLOW_DIR + "talos-image-check.yml",
-        "scripts/ci/common.py", "scripts/ci/talos_pins.py", "scripts/ci/version_pins.py",
-        "scripts/ci/kubelet_node_ip.py", "scripts/ci/kustomize_replacements.py",
-        "scripts/ci/upgrade_window_collision.py",
-    ),
-}
 INTERRUPTED = {"cancelled", "timed_out", "startup_failure", "stale"}
-
-
-def required_workflows(files):
-    return ALWAYS | {name for name, patterns in PATH_SCOPED.items()
-                     if any(fnmatchcase(path, pattern) for path in files for pattern in patterns)}
-
-
-def current_runs(runs, workflows, number, head):
-    """Use the latest run for each workflow and the current attempt of that run."""
-    latest = {}
-    for run in runs:
-        if run.get("event") != "pull_request" or run.get("head_sha") != head:
-            continue
-        if (run.get("head_repository") or {}).get("full_name", "").lower() != REPO.lower():
-            continue
-        if not any(pr.get("number") == number and pr.get("base", {}).get("ref") == BRANCH
-                   and pr.get("head", {}).get("sha") == head for pr in run.get("pull_requests", [])):
-            continue
-        path = run.get("path", "")
-        if not path.startswith(WORKFLOW_DIR):
-            continue
-        name = path.removeprefix(WORKFLOW_DIR)
-        if name not in workflows:
-            continue
-        if name not in latest or (run["id"], run["run_attempt"]) > (
-            latest[name]["id"], latest[name]["run_attempt"]
-        ):
-            latest[name] = run
-    return latest
 
 
 def assessment(workflows, latest):
@@ -123,8 +75,8 @@ def main():
     restarted = set()
     while True:
         pages = json.loads(git_hub("api", "--paginate", "--slurp", f"repos/{REPO}/actions/runs?{query}"))
-        latest = current_runs((run for page in pages for run in page["workflow_runs"]),
-                              workflows, args.pr, args.head)
+        runs = (run for page in pages for run in page["workflow_runs"])
+        latest = latest_runs(matching_runs(runs, workflows, REPO, BRANCH, args.pr, args.head))
         waiting, failed, interrupted = assessment(workflows, latest)
         print(json.dumps({"pr": args.pr, "head": args.head, "waiting": waiting, "failed": failed,
                           "interrupted": interrupted}), flush=True)

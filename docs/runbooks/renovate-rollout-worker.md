@@ -6,8 +6,9 @@ major and manual review exclusions. Trivy and GitHub branch protection still
 own the merge decision. The pilot makes read-only GitHub and Kubernetes calls.
 
 The Trivy merge job waits for applicable pull-request workflows to finish
-successfully for the exact PR head. A runner interruption can be retried once.
-A retry still needs a successful result, and a failed test leaves the PR open.
+successfully for the exact PR head. When GitHub Actions owns merges, it can
+retry a runner interruption once. When the cluster owns merges, the
+scheduled worker handles retries using the policy below.
 If the target branch has moved since the scan, rerun the Trivy workflow so it
 scans the current base before attempting a merge again.
 
@@ -93,6 +94,20 @@ higher maximum HIGH or CRITICAL CVSS than the base image. A `cvss-high`
 label records remaining findings for review. An approval expires whenever
 the branch or PR moves.
 
+In merge mode the worker can rerun failed jobs in applicable CI workflows for
+an open Renovate PR at its current head and up-to-date base. Each workflow
+gets up to five retries per PR head, with minimum delays of 15, 30, 60, 120
+and 240 minutes after the last attempt. The 15-minute schedule can make the
+actual wait longer. The worker retries a failed Trivy verifier only after the
+required CI passes. A successful verifier that withholds approval remains a
+policy hold.
+
+The repository token needs GitHub Actions read and write permission for
+retries. Check the worker logs for `renovate_ci_retry_requested` and
+`renovate_ci_retry_rejected` and use the run ID to inspect GitHub's attempt
+history. After the fifth retry fails, the PR remains subject to the same
+merge checks and review feedback.
+
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
 2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies
@@ -103,8 +118,9 @@ the branch or PR moves.
    required check. After a successful pilot, provision an SOPS-encrypted
    `renovate-repository-github` Secret in `cluster-maintainer` with key `token`.
    Scope the fine-grained token to `bibAtWork/Edge_GitOps`. Grant Pull requests
-   read/write for PR feedback, Actions read and Commit statuses read for
-   evidence, and Contents read/write for squash merges. Keep the identity
+   read/write for PR feedback, Actions read/write for evidence and retries,
+   Commit statuses read for attestations, and Contents read/write for squash
+   merges. Keep the identity
    subject to the up-to-date checks. The cluster administrator rotates
    `cluster/base/secrets/renovate-repository-github/secret.yaml` using the
    repository's SOPS age recipient. Verify a successful scheduled run with the

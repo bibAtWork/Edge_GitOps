@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import ci_retries
 import node_exporter
 
 
@@ -76,11 +77,12 @@ class GitHub:
             raise APIError("GitHub connection failed") from None
         return json.loads(body) if body else None
 
-    def pages(self, path):
+    def pages(self, path, collection=None):
         separator = "&" if "?" in path else "?"
         page = 1
         while True:
-            items = self.request(f"{path}{separator}per_page=100&page={page}")
+            response = self.request(f"{path}{separator}per_page=100&page={page}")
+            items = response[collection] if collection else response
             yield from items
             if len(items) < 100:
                 return
@@ -397,11 +399,62 @@ class ReviewFeedback:
         return outcome
 
 
+class CIRetries:
+    def __init__(self, github):
+        self.github = github
+        self.enabled = True
+
+    def process(self, pr, base):
+        if not self.enabled or policy_hold(pr):
+            return
+        github = self.github
+        number, head = pr["number"], pr["head"]["sha"]
+        endpoint = f"{SOURCE}/actions/runs"
+        runs = list(github.pages(f"{endpoint}?event=pull_request&head_sha={head}", "workflow_runs"))
+        if not any(run.get("status") == "completed" and run.get("conclusion") in ci_retries.RETRYABLE
+                   for run in runs):
+            return
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        due = list(ci_retries.due_retries(runs, files, REPO, BRANCH, number, head, datetime.now(timezone.utc)))
+        if not due:
+            return
+        current = github.request(f"{SOURCE}/pulls/{number}")
+        if (current["state"] != "open" or not trusted_origin(current) or current["head"]["sha"] != head
+                or policy_hold(current) or branch_head(github) != base):
+            return
+        comparison = github.request(f"{SOURCE}/compare/{base}...{head}")
+        if comparison["merge_base_commit"]["sha"] != base or comparison["behind_by"] != 0:
+            return
+        for name, run, attempt in due:
+            path = f"{endpoint}/{run['id']}"
+            fresh = github.request(path)
+            if (fresh["status"] != "completed" or fresh["run_attempt"] != run["run_attempt"]
+                    or fresh["conclusion"] != run["conclusion"] or fresh["updated_at"] != run["updated_at"]):
+                continue
+            try:
+                github.request(f"{path}/rerun-failed-jobs", method="POST")
+            except APIError as exc:
+                # GitHub can reject a concurrent rerun or rate-limit the worker.
+                # A scope problem must not stop review of the remaining PRs.
+                if exc.status not in {403, 404, 409, 422, 429}:
+                    raise
+                print(json.dumps({"event": "renovate_ci_retry_rejected", "pr": number,
+                                  "workflow": name, "run": run["id"], "status": exc.status}), flush=True)
+                if exc.status in {403, 404, 429}:
+                    self.enabled = False
+                    return
+                continue
+            print(json.dumps({"event": "renovate_ci_retry_requested", "pr": number,
+                              "head": head, "workflow": name, "run": run["id"],
+                              "retry": attempt}), flush=True)
+
+
 def reconcile(github, audit, mode, feedback=None):
     base = branch_head(github)
     pull = f"{SOURCE}/pulls"
     seen = set()
     decisions = {}
+    retries = CIRetries(github) if mode == "merge" else None
     for candidate in github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"):
         if not trusted_origin(candidate):
             continue
@@ -414,6 +467,8 @@ def reconcile(github, audit, mode, feedback=None):
         outcome, version = classify(github, pr, base)
         seen.add(number)
         head = pr["head"]["sha"]
+        if retries and outcome != "eligible":
+            retries.process(pr, base)
         if feedback and (outcome != "eligible" or mode == "review"):
             outcome = feedback.sync(pr, outcome)
         if outcome:

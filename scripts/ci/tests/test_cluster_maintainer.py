@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -15,7 +16,7 @@ MODULE = (
 )
 spec = importlib.util.spec_from_file_location("cluster_maintainer", MODULE)
 worker = importlib.util.module_from_spec(spec)
-with patch.object(sys, "path", [str(MODULE.parent), *sys.path]):
+with patch.object(sys, "path", [str(MODULE.parent), str(Path(__file__).resolve().parents[1]), *sys.path]):
     spec.loader.exec_module(worker)
 
 HEAD = "a" * 40
@@ -232,6 +233,107 @@ class PolicyTest(unittest.TestCase):
             f"{worker.SOURCE}/pulls/123/merge", {"sha": HEAD, "merge_method": "squash"}, "PUT",
         )
         audit.record.assert_called_with(123, HEAD, BASE, "merged (CI-only pilot)", HEAD)
+
+
+class RetryTest(unittest.TestCase):
+    NOW = datetime(2026, 12, 1, 17, tzinfo=timezone.utc)
+    PATH = ".github/workflows/gitops-lint.yml"
+    FILES = [{"filename": ".github/workflows/rbac-guardrail.yml"}]
+
+    def run_result(self, path=PATH, run_id=100, attempt=1, age=15, conclusion="failure"):
+        return {
+            "id": run_id, "path": path, "event": "pull_request",
+            "head_sha": HEAD, "head_repository": {"full_name": worker.REPO},
+            "actor": {"login": "renovate[bot]"},
+            "pull_requests": [{"number": 123, "base": {"ref": worker.BRANCH}, "head": {"sha": HEAD}}],
+            "status": "completed", "conclusion": conclusion, "run_attempt": attempt,
+            "updated_at": (self.NOW - timedelta(minutes=age)).isoformat(),
+        }
+
+    def due(self, *runs):
+        return list(worker.ci_retries.due_retries(
+            runs, self.FILES, worker.REPO, worker.BRANCH, 123, HEAD, self.NOW,
+        ))
+
+    def test_exact_backoff_and_five_retry_cap(self):
+        for attempt, delay in enumerate((15, 30, 60, 120, 240), start=1):
+            with self.subTest(attempt=attempt):
+                self.assertEqual(self.due(self.run_result(attempt=attempt, age=delay - 1)), [])
+                run = self.run_result(attempt=attempt, age=delay)
+                self.assertEqual(self.due(run), [("gitops-lint.yml", run, attempt)])
+        self.assertEqual(self.due(self.run_result(attempt=6, age=1000)), [])
+        replacement = self.run_result(run_id=101, age=1000)
+        self.assertEqual(self.due(self.run_result(attempt=6), replacement), [])
+
+    def test_ignores_unrelated_runs_and_a_failed_attempt_superseded_by_an_active_one(self):
+        run = self.run_result()
+        for run_to_ignore in (
+            run | {"head_sha": "c" * 40},
+            run | {"pull_requests": [{"number": 124}]},
+            run | {"head_repository": {"full_name": "other/repo"}},
+            run | {"event": "workflow_dispatch"},
+            run | {"path": ".github/workflows/release.yml"},
+            run | {"conclusion": "cancelled"},
+        ):
+            self.assertEqual(self.due(run_to_ignore), [])
+        active = run | {"run_attempt": 2, "status": "in_progress", "conclusion": None}
+        self.assertEqual(self.due(run, active), [])
+
+    def test_failed_attestation_retries_after_required_ci_passes(self):
+        verifier = self.run_result(path=worker.WORKFLOW, run_id=110)
+        skipped_label_event = self.run_result(path=worker.WORKFLOW, run_id=111, conclusion="skipped")
+        passing_ci = [self.run_result(path=f".github/workflows/{name}.yml", conclusion="success")
+                      for name in ("gitops-lint", "gitleaks", "kubeconform", "opa-log-mask", "rbac-guardrail")]
+        self.assertEqual(self.due(verifier, *passing_ci[:-1]), [])
+        self.assertEqual(self.due(verifier, skipped_label_event, *passing_ci),
+                         [("trivy-automerge.yml", verifier, 1)])
+        # A completed verifier can withhold an attestation; a policy hold is not a failed run.
+        self.assertEqual(self.due(verifier | {"conclusion": "success"}, *passing_ci), [])
+
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_requests_only_failed_jobs_and_keeps_review_running_if_permission_is_denied(self, branch_head):
+        github = Mock()
+        run = self.run_result(age=100)
+        github.pages.side_effect = [[run], self.FILES]
+        github.request.side_effect = [
+            renovate_pr(), {"merge_base_commit": {"sha": BASE}, "behind_by": 0}, run,
+            worker.APIError("GitHub HTTP 403", 403),
+        ]
+        retries = worker.CIRetries(github)
+        with redirect_stdout(StringIO()) as output:
+            retries.process(renovate_pr(), BASE)
+            retries.process(renovate_pr(), BASE)
+        github.request.assert_called_with(f"{worker.SOURCE}/actions/runs/100/rerun-failed-jobs", method="POST")
+        self.assertEqual(github.pages.call_count, 2)
+        self.assertEqual(json.loads(output.getvalue())["event"], "renovate_ci_retry_rejected")
+
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_changed_head_or_attempt_prevents_a_retry(self, branch_head):
+        run = self.run_result(age=100)
+        for responses in (
+            [renovate_pr() | {"head": renovate_pr()["head"] | {"sha": "c" * 40}}],
+            [renovate_pr(), {"merge_base_commit": {"sha": BASE}, "behind_by": 0}, run | {"run_attempt": 2}],
+        ):
+            github = Mock()
+            github.pages.side_effect = [[run], self.FILES]
+            github.request.side_effect = responses
+            worker.CIRetries(github).process(renovate_pr(), BASE)
+            self.assertFalse(any(call.kwargs.get("method") == "POST" for call in github.request.call_args_list))
+
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_accepted_retry_is_audited_with_the_exact_run(self, branch_head):
+        github = Mock()
+        run = self.run_result(age=100, attempt=3)
+        github.pages.side_effect = [[run], self.FILES]
+        github.request.side_effect = [
+            renovate_pr(), {"merge_base_commit": {"sha": BASE}, "behind_by": 0}, run, None,
+        ]
+        with redirect_stdout(StringIO()) as output:
+            worker.CIRetries(github).process(renovate_pr(), BASE)
+        self.assertEqual(json.loads(output.getvalue()), {
+            "event": "renovate_ci_retry_requested", "pr": 123, "head": HEAD,
+            "workflow": "gitops-lint.yml", "run": 100, "retry": 3,
+        })
 
 
 class FeedbackTest(unittest.TestCase):

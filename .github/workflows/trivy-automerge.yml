@@ -256,9 +256,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
+          MERGE_OWNER: ${{ vars.RENOVATE_MERGE_OWNER }}
         run: |
+          retry=()
+          if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
           python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
-            --wait 600 --retry-interrupted
+            --wait 600 "${retry[@]}"
       - name: Merge with the existing GitHub Actions worker
         if: vars.RENOVATE_MERGE_OWNER != 'cluster'
         env:
@@ -311,9 +314,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
           VERSION: ${{ needs.trivy-gate.outputs.reviewed_chart }}
+          MERGE_OWNER: ${{ vars.RENOVATE_MERGE_OWNER }}
         run: |
+          retry=()
+          if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
           python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
-            --wait 600 --retry-interrupted --reviewed-chart
+            --wait 600 --reviewed-chart "${retry[@]}"
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f state=success -f context="renovate/reviewed-node-exporter/$BASE_SHA" \
             -f description="Equivalent node-exporter chart $VERSION" \
