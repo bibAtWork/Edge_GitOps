@@ -8,6 +8,8 @@ import tempfile
 
 import yaml
 
+from helm_artifacts import fetch_chart
+
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "cluster/base/infrastructure/32-longhorn/helmrelease.yaml"
@@ -39,6 +41,9 @@ def check(helm="helm"):
     values = release["spec"]["values"]
 
     with tempfile.TemporaryDirectory(prefix="longhorn-chart-") as directory:
+        chart_path = Path(directory) / "chart.tgz"
+        version = chart["version"]
+        fetch_chart(repository, chart["chart"], version, chart_path)
         env = os.environ.copy()
         for key, child in (("HELM_CACHE_HOME", "cache"),
                            ("HELM_CONFIG_HOME", "config"),
@@ -52,16 +57,13 @@ def check(helm="helm"):
                 raise RuntimeError(result.stderr)
             return result.stdout
 
-        run("repo", "add", "longhorn", repository)
-        chart_ref = f"longhorn/{chart['chart']}"
-        version = chart["version"]
-        defaults = yaml.safe_load(run("show", "values", chart_ref, "--version", version))
+        defaults = yaml.safe_load(run("show", "values", str(chart_path)))
         errors = mismatches(values["image"], defaults["image"])
         assert not errors, "Longhorn chart/image cohort mismatch:\n" + "\n".join(errors)
 
         values_path = Path(directory) / "values.yaml"
         values_path.write_text(yaml.safe_dump(values), encoding="utf-8")
-        rendered = run("template", "longhorn", chart_ref, "--version", version,
+        rendered = run("template", "longhorn", str(chart_path),
                        "--namespace", "longhorn-system", "--values", str(values_path))
 
     global_manager = next(d for d in yaml.safe_load_all(rendered)

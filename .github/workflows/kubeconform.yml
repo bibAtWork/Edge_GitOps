@@ -63,17 +63,17 @@ jobs:
           # resolving it from the exact chart pin gives CI the same CRDs that
           # Helm installs in the cluster.  Argo v4 release manifests contain
           # the full OpenAPI schemas used by that installer image.
-          helm repo add argo https://argoproj.github.io/argo-helm
-          helm repo update argo
-          app_version="$(helm show chart argo/argo-workflows --version "$chart_version" | yq -r '.appVersion')"
+          python3 -m pip install --quiet 'pyyaml==6.0.3'
+          app_version="$(python3 scripts/ci/helm_artifacts.py app-version \
+            https://argoproj.github.io/argo-helm argo-workflows "$chart_version")"
           test -n "$app_version"
           test "$app_version" != "null"
           echo "Argo Workflows chart $chart_version uses application $app_version"
 
           crd_manifest="$RUNNER_TEMP/argo-workflows-$app_version-install.yaml"
-          curl --fail --show-error --silent --location --retry 3 \
+          python3 scripts/ci/helm_artifacts.py release-asset \
             "https://github.com/argoproj/argo-workflows/releases/download/$app_version/install.yaml" \
-            --output "$crd_manifest"
+            "$crd_manifest"
           schema_dir="$RUNNER_TEMP/crd-schemas"
           yq eval-all -o=json -I=0 '[.]' "$crd_manifest" \
             | python scripts/generate-crd-schemas.py \
