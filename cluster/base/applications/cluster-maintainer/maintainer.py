@@ -10,6 +10,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import node_exporter
+
 
 OWNER = "bibAtWork"
 REPO = f"{OWNER}/Edge_GitOps"
@@ -22,7 +24,17 @@ PILOT_FILES = {
     ".github/renovate-coverage/package.json",
     ".github/renovate-coverage/package-lock.json",
 }
-HOLDS = {"manual-review", "major-update", "rollout-regression", "cvss-high"}
+HOLDS = {"major-update", "rollout-regression", "cvss-high"}
+NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
+REVIEW_PROFILES = {
+    "cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml": "S3 bootstrap smoke test",
+    "cluster/base/infrastructure/01-seaweedfs/helmrelease.yaml": "storage rollout and recovery test",
+    "cluster/base/infrastructure/02-victoriametrics-stack/helmrelease.yaml": "operator, CRD and RBAC compatibility",
+    "cluster/base/infrastructure/03-otel-collector/daemonset.yaml": "collector configuration and telemetry smoke test",
+    "cluster/base/infrastructure/03-otel-collector/gateway-deployment.yaml": "collector configuration and telemetry smoke test",
+    "cluster/base/infrastructure/08-external-dns/helmrelease.yaml": "DNS reconciliation and CRD validation",
+    "cluster/base/infrastructure/26-keycloak/config-cli-job.yaml": "test realm import and repeat-run verification",
+}
 
 
 class APIError(Exception):
@@ -185,10 +197,11 @@ def trusted_origin(pr):
     )
 
 
-def approval(github, number, head, base):
+def approval(github, number, head, base, reviewed_chart=False):
     statuses = github.pages(f"{SOURCE}/commits/{head}/statuses")
+    context = "reviewed-node-exporter" if reviewed_chart else "verified"
     for status in statuses:
-        if status["context"] != f"renovate/verified/{base}" or (
+        if status["context"] != f"renovate/{context}/{base}" or (
             (status.get("creator") or {}).get("login") != "github-actions[bot]"
         ):
             continue
@@ -197,7 +210,7 @@ def approval(github, number, head, base):
         if status["state"] != "success" or not match:
             return False
         run = github.request(f"{SOURCE}/actions/runs/{match[1]}")
-        return (
+        valid = (
             run["event"] == "pull_request"
             and run["path"] == WORKFLOW
             and run["head_sha"] == head
@@ -210,6 +223,10 @@ def approval(github, number, head, base):
                 and item["head"]["sha"] == head for item in run["pull_requests"]
             )
         )
+        if not valid or not reviewed_chart:
+            return valid
+        description = re.fullmatch(r"Equivalent node-exporter chart (\d+\.\d+\.\d+)", status["description"])
+        return description[1] if description else False
     return False
 
 
@@ -234,12 +251,40 @@ def decision(github, pr, base):
         entry["filename"] not in PILOT_FILES or entry["status"] != "modified" for entry in files
     ):
         return "human review (no verified workload rollout in pilot)"
+    return merge_readiness(github, pr, base)
+
+
+def merge_readiness(github, pr, base):
     if pr["mergeable_state"] != "clean":
         return "awaiting GitHub merge protection"
+    head = pr["head"]["sha"]
     comparison = github.request(f"{SOURCE}/compare/{base}...{head}")
     if comparison["merge_base_commit"]["sha"] != base or comparison["behind_by"] != 0:
         return "awaiting rebase onto the verified branch"
     return "eligible"
+
+
+def classify(github, pr, base):
+    if hold := policy_hold(pr):
+        return hold, None
+    if not any(label["name"] == "manual-review" for label in pr["labels"]):
+        return decision(github, pr, base), None
+    files = list(github.pages(f"{SOURCE}/pulls/{pr['number']}/files"))
+    paths = {file["filename"] for file in files if file["status"] == "modified"}
+    if len(paths) != len(files):
+        return "review pending (unsupported file changes)", None
+    if paths == {NODE_EXPORTER}:
+        version = approval(github, pr["number"], pr["head"]["sha"], base, reviewed_chart=True)
+        if not version:
+            return "review pending (equivalent chart render and current CI)", None
+        current = github.request(f"{SOURCE}/pulls/{pr['number']}")
+        if not trusted_origin(current) or current["state"] != "open" or current["head"]["sha"] != pr["head"]["sha"]:
+            return "review pending (PR changed)", None
+        return merge_readiness(github, current, base), version
+    requirements = {REVIEW_PROFILES.get(path) for path in paths}
+    if None not in requirements and len(requirements) == 1:
+        return f"review pending ({next(iter(requirements))})", None
+    return "review pending (missing rollout verification profile)", None
 
 
 def branch_head(github):
@@ -247,6 +292,13 @@ def branch_head(github):
     if not SHA.fullmatch(revision):
         raise APIError("GitHub returned an invalid target revision")
     return revision
+
+
+def strict_branch_checks(github):
+    rules = github.request(f"{SOURCE}/rules/branches/{quote(BRANCH, safe='')}")
+    return any(rule.get("type") == "required_status_checks" and
+               (rule.get("parameters") or {}).get("strict_required_status_checks_policy") is True
+               for rule in rules)
 
 
 def reconcile(github, audit, mode):
@@ -259,12 +311,11 @@ def reconcile(github, audit, mode):
             continue
         number = candidate["number"]
         pr = candidate
-        outcome = policy_hold(candidate)
-        if outcome is None:
+        if not policy_hold(candidate) and not any(label["name"] == "manual-review" for label in candidate["labels"]):
             pr = github.request(f"{pull}/{number}")
             if pr["state"] != "open" or not trusted_origin(pr):
                 continue
-            outcome = decision(github, pr, base)
+        outcome, version = classify(github, pr, base)
         seen.add(number)
         head = pr["head"]["sha"]
         decisions[outcome] = decisions.get(outcome, 0) + 1
@@ -274,14 +325,31 @@ def reconcile(github, audit, mode):
         current = github.request(f"{pull}/{number}")
         if (
             current["state"] != "open" or not trusted_origin(current) or current["head"]["sha"] != head
-            or decision(github, current, base) != "eligible" or branch_head(github) != base
+            or classify(github, current, base) != ("eligible", version) or branch_head(github) != base
         ):
+            continue
+        if version and not strict_branch_checks(github):
+            audit.record(number, head, base, "waiting for up-to-date branch protection")
+            continue
+        images = node_exporter.snapshot(base) if version else None
+        if version and not images:
+            audit.record(number, head, base, "waiting for healthy node-exporter baseline")
+            continue
+        if version and branch_head(github) != base:
+            audit.record(number, head, base, "base changed during rollout preflight")
             continue
         audit.record(number, head, base, "merge requested")
         merged = github.request(f"{pull}/{number}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
         if not merged.get("merged"):
             raise APIError("GitHub did not accept the merge")
-        audit.record(number, head, base, "merged (CI-only pilot)", merged["sha"])
+        if version:
+            audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
+            if not node_exporter.verify_rollout(merged["sha"], version, images):
+                audit.record(number, head, base, "rollout verification failed", merged["sha"])
+                raise APIError("Node-exporter rollout did not verify")
+            audit.record(number, head, base, "rollout verified", merged["sha"])
+        else:
+            audit.record(number, head, base, "merged (CI-only pilot)", merged["sha"])
         return
 
     for number in audit.entries.keys() - seen:
@@ -323,6 +391,9 @@ def main():
         reconcile(repository, audit, mode)
     except APIError as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
+        return 1
+    except OSError:
+        print("Cluster maintainer could not verify the live rollout.", file=sys.stderr)
         return 1
     except (KeyError, ValueError, TypeError, IndexError):
         print("Cluster maintainer failed to verify or record GitHub state.", file=sys.stderr)

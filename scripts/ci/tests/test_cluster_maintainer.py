@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import sys
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -14,7 +15,8 @@ MODULE = (
 )
 spec = importlib.util.spec_from_file_location("cluster_maintainer", MODULE)
 worker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(worker)
+with patch.object(sys, "path", [str(MODULE.parent), *sys.path]):
+    spec.loader.exec_module(worker)
 
 HEAD = "a" * 40
 BASE = "b" * 40
@@ -84,12 +86,12 @@ class PilotTest(unittest.TestCase):
     def test_held_candidates_use_the_list_response_and_log_the_decision(self, branch_head):
         github = Mock()
         pr = renovate_pr()
-        pr["labels"].append({"name": "manual-review"})
+        pr["labels"].append({"name": "major-update"})
         github.pages.return_value = [pr]
         with redirect_stdout(StringIO()) as output:
             worker.reconcile(github, worker.JobAudit(), "audit")
         decision, summary = [json.loads(line) for line in output.getvalue().splitlines()]
-        self.assertEqual(decision["decision"], "human review (manual-review)")
+        self.assertEqual(decision["decision"], "human review (major-update)")
         self.assertEqual(summary["reviewed"], 1)
         github.request.assert_not_called()
 
@@ -127,12 +129,53 @@ class PolicyTest(unittest.TestCase):
         self.assertIn("no verified workload rollout", worker.decision(github, renovate_pr(), BASE))
         approval.assert_called_once()
 
-    def test_manual_review_holds_before_ci_lookup(self):
+    def test_manual_review_gets_a_concrete_review_reason(self):
         github = Mock()
         pr = renovate_pr()
         pr["labels"].append({"name": "manual-review"})
-        self.assertEqual(worker.decision(github, pr, BASE), "human review (manual-review)")
-        github.pages.assert_not_called()
+        github.pages.return_value = [{
+            "filename": "cluster/base/infrastructure/02-victoriametrics-stack/helmrelease.yaml",
+            "status": "modified",
+        }]
+        self.assertEqual(
+            worker.classify(github, pr, BASE),
+            ("review pending (operator, CRD and RBAC compatibility)", None),
+        )
+
+    @patch.object(worker, "approval", return_value="5.2.0")
+    def test_manual_chart_passes_only_with_exact_review_and_current_base(self, approval):
+        github = Mock()
+        github.pages.return_value = [{"filename": worker.NODE_EXPORTER, "status": "modified"}]
+        pr = renovate_pr()
+        pr["labels"].append({"name": "manual-review"})
+        github.request.side_effect = [pr, {"merge_base_commit": {"sha": BASE}, "behind_by": 0}]
+        self.assertEqual(worker.classify(github, pr, BASE), ("eligible", "5.2.0"))
+        approval.assert_called_once_with(github, 123, HEAD, BASE, reviewed_chart=True)
+
+    @patch.object(worker.node_exporter, "snapshot", return_value=None)
+    @patch.object(worker, "strict_branch_checks", return_value=True)
+    @patch.object(worker, "classify", return_value=("eligible", "5.2.0"))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_chart_merge_requires_ready_baseline(self, branch_head, classify, strict_branch_checks, snapshot):
+        github, audit = Mock(), Mock()
+        github.pages.return_value = [renovate_pr()]
+        github.request.return_value = renovate_pr()
+        audit.entries = {}
+        worker.reconcile(github, audit, "merge")
+        github.request.assert_called_with(f"{worker.SOURCE}/pulls/123")
+        audit.record.assert_called_with(123, HEAD, BASE, "waiting for healthy node-exporter baseline")
+
+    @patch.object(worker, "strict_branch_checks", return_value=False)
+    @patch.object(worker, "classify", return_value=("eligible", "5.2.0"))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_chart_merge_requires_strict_branch_checks(self, branch_head, classify, strict_branch_checks):
+        github, audit = Mock(), Mock()
+        github.pages.return_value = [renovate_pr()]
+        github.request.return_value = renovate_pr()
+        audit.entries = {}
+        worker.reconcile(github, audit, "merge")
+        github.request.assert_called_with(f"{worker.SOURCE}/pulls/123")
+        audit.record.assert_called_with(123, HEAD, BASE, "waiting for up-to-date branch protection")
 
     @patch.object(worker, "decision", return_value="eligible")
     @patch.object(worker, "branch_head", return_value=BASE)

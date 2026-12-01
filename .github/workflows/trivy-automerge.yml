@@ -40,7 +40,7 @@ concurrency:
   group: >-
     trivy-gate-${{ github.event.pull_request.number }}-${{
       ((github.event.action == 'labeled' &&
-        !contains(fromJSON('["minor-update","security"]'), github.event.label.name)) ||
+        !contains(fromJSON('["minor-update","security","manual-review"]'), github.event.label.name)) ||
        (github.event.action == 'unlabeled' && github.event.label.name != 'manual-review'))
       && 'ignored' || 'active' }}
   cancel-in-progress: true
@@ -62,7 +62,7 @@ jobs:
       github.actor == 'renovate[bot]' &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
        (github.event.action == 'labeled' &&
-        contains(fromJSON('["minor-update","security"]'), github.event.label.name)) ||
+        contains(fromJSON('["minor-update","security","manual-review"]'), github.event.label.name)) ||
        (github.event.action == 'unlabeled' && github.event.label.name == 'manual-review')) &&
       (contains(github.event.pull_request.labels.*.name, 'minor-update') ||
        contains(github.event.pull_request.labels.*.name, 'security'))
@@ -71,6 +71,7 @@ jobs:
       approved: ${{ steps.decision.outputs.should_merge }}
       scanned_base: ${{ steps.decision.outputs.scanned_base }}
       still_high: ${{ steps.decision.outputs.still_high }}
+      reviewed_chart: ${{ steps.chart_review.outputs.version }}
 
     steps:
       - name: Checkout PR head
@@ -174,6 +175,23 @@ jobs:
           echo "── verdict ──"
           cat /tmp/image-gate.md
 
+      - name: Review a held chart for equivalent rollout configuration
+        id: chart_review
+        if: contains(github.event.pull_request.labels.*.name, 'manual-review') && !contains(github.event.pull_request.labels.*.name, 'major-update')
+        env:
+          BASE_SHA: ${{ steps.decision.outputs.scanned_base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git show "$BASE_SHA:scripts/ci/renovate_chart_review.py" > /tmp/renovate-chart-review.py
+          # A policy hold is normal and does not attest success.
+          version=$(python3 /tmp/renovate-chart-review.py --base "$BASE_SHA" --head "$HEAD_SHA") || {
+            outcome=$?
+            printf '%s\n' "$version"
+            if [ "$outcome" = 2 ]; then exit 0; fi
+            exit "$outcome"
+          }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Post image gate report
         env:
           GH_TOKEN: ${{ github.token }}
@@ -269,4 +287,35 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
             -f state=success -f context="renovate/verified/$BASE_SHA" \
             -f description='Exact-head CI and image gate passed' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+
+  attest-reviewed-chart:
+    name: Verify reviewed node-exporter chart and required CI
+    needs: trivy-gate
+    if: needs.trivy-gate.outputs.reviewed_chart != '' && github.base_ref == 'ops/talos_linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.trivy-gate.outputs.scanned_base }}
+          persist-credentials: false
+      - name: Attest the reviewed head, base and chart version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
+          VERSION: ${{ needs.trivy-gate.outputs.reviewed_chart }}
+        run: |
+          python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
+            --wait 600 --retry-interrupted --reviewed-chart
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
+            -f state=success -f context="renovate/reviewed-node-exporter/$BASE_SHA" \
+            -f description="Equivalent node-exporter chart $VERSION" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
