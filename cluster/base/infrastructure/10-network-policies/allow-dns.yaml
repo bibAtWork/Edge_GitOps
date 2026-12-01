@@ -11,7 +11,7 @@ spec:
       # for their toFQDNs policies. An overlapping L4 rule bypasses the proxy.
       - key: io.kubernetes.pod.namespace
         operator: NotIn
-        values: [lakehouse, kubescape, cluster-maintainer]
+        values: [lakehouse, kubescape, cluster-maintainer, keycloak, immich]
   egress:
     - toEndpoints:
         - matchLabels:
