@@ -12,6 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import ci_retries
 import node_exporter
+from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, workload_profile
 
 
 OWNER = "bibAtWork"
@@ -330,6 +331,30 @@ def strict_branch_checks(github):
                for rule in rules)
 
 
+def workload_preflight(github, pr, base):
+    """Return the reviewed workload when its test step actually ran and passed."""
+    head, number = pr["head"]["sha"], pr["number"]
+    path = f"{SOURCE}/actions/workflows/{WORKLOAD_REVIEW}/runs?event=pull_request&head_sha={head}"
+    runs = github.pages(path, "workflow_runs")
+    latest = latest_runs(matching_runs(runs, {WORKLOAD_REVIEW}, REPO, BRANCH, number, head))
+    run = latest.get(WORKLOAD_REVIEW)
+    if not run or run["status"] != "completed" or run["conclusion"] != "success":
+        return None
+    if (run.get("actor") or {}).get("login") != "renovate[bot]" or not any(
+        item["number"] == number and item["head"]["sha"] == head and item["base"].get("sha") == base
+        for item in run["pull_requests"]
+    ):
+        return None
+    jobs = github.pages(f"{SOURCE}/actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs", "jobs")
+    if not any(job["name"] == "Verify the exact workload update" and job["conclusion"] == "success"
+               and any(step["name"] == "Run the workload preflight" and step["conclusion"] == "success"
+                       for step in (job.get("steps") or [])) for job in jobs):
+        return None
+    files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+    if files and all(entry["status"] == "modified" for entry in files):
+        return workload_profile({entry["filename"] for entry in files})
+
+
 class ReviewFeedback:
     def __init__(self, github):
         self.github = github
@@ -470,6 +495,18 @@ def reconcile(github, audit, mode, feedback=None):
         if retries and outcome != "eligible":
             retries.process(pr, base)
         if feedback and (outcome != "eligible" or mode == "review"):
+            if outcome != "eligible":
+                try:
+                    profile = workload_preflight(github, pr, base)
+                except APIError as exc:
+                    if exc.status != 404:
+                        print(json.dumps({"event": "renovate_preflight_lookup_failed", "pr": number,
+                                          "status": exc.status}), flush=True)
+                    profile = None
+                if profile:
+                    print(json.dumps({"event": "renovate_preflight_verified", "pr": number,
+                                      "head": head, "base": base, "profile": profile}), flush=True)
+                    outcome = f"{outcome}. Isolated {profile} preflight passed"
             outcome = feedback.sync(pr, outcome)
         if outcome:
             decisions[outcome] = decisions.get(outcome, 0) + 1
