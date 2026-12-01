@@ -1,0 +1,58 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 0, "y": 0},
+      "id": 1, "title": "Proxy targets", "type": "stat",
+      "targets": [{"expr": "sum(up{job=\"envoy-gateway-proxy\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 8, "y": 0},
+      "id": 2, "title": "Active downstream connections", "type": "stat",
+      "targets": [{"expr": "sum(envoy_http_downstream_cx_active{job=\"envoy-gateway-proxy\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 8, "x": 16, "y": 0},
+      "id": 3, "title": "Active upstream connections", "type": "stat",
+      "targets": [{"expr": "sum(envoy_cluster_upstream_cx_active{job=\"envoy-gateway-proxy\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 4, "title": "Downstream requests", "type": "timeseries",
+      "targets": [{"expr": "sum(rate(envoy_http_downstream_rq_total{job=\"envoy-gateway-proxy\"}[5m]))", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 5, "title": "Responses by class", "type": "timeseries",
+      "targets": [{"expr": "sum by(envoy_response_code_class)(rate(envoy_http_downstream_rq_xx{job=\"envoy-gateway-proxy\"}[5m]))", "refId": "A", "legendFormat": "{{envoy_response_code_class}}xx"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 12},
+      "id": 6, "title": "Upstream requests by route", "type": "timeseries",
+      "targets": [{"expr": "sum by(envoy_cluster_name)(rate(envoy_cluster_upstream_rq_total{job=\"envoy-gateway-proxy\"}[5m]))", "refId": "A", "legendFormat": "{{envoy_cluster_name}}"}]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": ["envoy", "gateway"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "title": "Envoy / Overview",
+  "uid": "envoy-overview-skj2",
+  "version": 1
+}

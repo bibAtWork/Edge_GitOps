@@ -18,6 +18,23 @@ ROOT = Path(__file__).resolve().parents[2]
 VERSIONS_ENV = ROOT / "cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env"
 
 
+GRAFANA = ROOT / "cluster/base/infrastructure/04-grafana"
+
+
+def grafana_alert_groups():
+    """Every Grafana alert rule group, in file-name order.
+
+    The rules are one file per group under 04-grafana/alerting/, merged into the
+    HelmRelease's values by spec.valuesFrom -- not inline in helmrelease.yaml.
+    """
+    groups = []
+    for path in sorted((GRAFANA / "alerting").glob("*.yaml")):
+        fragment = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for document in fragment["alerting"].values():
+            groups.extend(document["groups"])
+    return groups
+
+
 def kustomize(path):
     """Render a kustomization. -> (text, None) or (None, error message).
 

@@ -1,0 +1,113 @@
+alerting:
+  rules-listing-notifications.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: Listing Notifications
+        folder: Infrastructure
+        interval: 1m
+        rules:
+          # The screener exposes one digest for each completed collection.
+          - uid: screener-new-postcode-listing
+            title: ScreenerNewPostcodeListing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'screener_postcode_digest == 1'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: '{{ "{{" }} $labels.listing_count }} neue Treffer für PLZ 72764 und 72766'
+              description: >-
+                {{ "{{" }} $labels.digest }}
+
+                Alle Treffer dieses Suchlaufs: https://screener.homelab.data-harness.org/postcode-batches/{{ "{{" }} $labels.batch_id }}
+            labels:
+              severity: info
+            notification_settings:
+              receiver: Telegram Listings
+              group_by: [alertname, grafana_folder, batch_id]
+              group_wait: 30s
+              group_interval: 5m
+              repeat_interval: 1d
+            isPaused: false
+          - uid: screener-weekly-top10
+            title: ScreenerWeeklyTop10
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'screener_weekly_top10 == 1'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: 'Weekly top 10 properties · {{ "{{" }} $labels.report_date }}'
+              description: '{{ "{{" }} $labels.digest }}'
+            labels:
+              severity: info
+            notification_settings:
+              receiver: Telegram Listings
+              group_by: [alertname, report_date]
+              group_wait: 30s
+              group_interval: 5m
+              repeat_interval: 1d
+            isPaused: false

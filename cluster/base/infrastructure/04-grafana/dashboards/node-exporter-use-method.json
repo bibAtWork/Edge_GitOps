@@ -1,0 +1,58 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 12, "x": 0, "y": 0},
+      "id": 1, "title": "CPU utilization", "type": "stat",
+      "targets": [{"expr": "100*(1-avg by(instance)(rate(node_cpu_seconds_total{job=\"node-exporter\",mode=\"idle\"}[5m])))", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 12, "x": 12, "y": 0},
+      "id": 2, "title": "Memory utilization", "type": "stat",
+      "targets": [{"expr": "100*(1-node_memory_MemAvailable_bytes{job=\"node-exporter\"}/node_memory_MemTotal_bytes{job=\"node-exporter\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 3, "title": "CPU pressure", "type": "timeseries",
+      "targets": [{"expr": "100*rate(node_pressure_cpu_waiting_seconds_total{job=\"node-exporter\"}[5m])", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 4, "title": "Memory pressure", "type": "timeseries",
+      "targets": [{"expr": "100*rate(node_pressure_memory_waiting_seconds_total{job=\"node-exporter\"}[5m])", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 5, "title": "Top disk busy devices", "type": "timeseries",
+      "targets": [{"expr": "topk(5,100*rate(node_disk_io_time_seconds_total{job=\"node-exporter\"}[5m]))", "refId": "A", "legendFormat": "{{device}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 6, "title": "Network receive drops", "type": "timeseries",
+      "targets": [{"expr": "sum(rate(node_network_receive_drop_total{job=\"node-exporter\",device!~\"lo|veth.*\"}[5m]))", "refId": "A"}]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": ["node-exporter", "infrastructure"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "title": "Node Exporter - USE Method / Node",
+  "uid": "f08816e4-7ea8-466d-a5a3-43284c947cfd",
+  "version": 1
+}
