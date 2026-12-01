@@ -56,13 +56,11 @@ workflow to a rollout worker.
 ## Cluster maintainer pilot
 
 The `cluster-maintainer/renovate-cluster-maintainer` CronJob checks the
-deployment branch every 15 minutes. It starts in `audit` mode and reads the
-public repository anonymously. Each run logs a structured decision for every
+deployment branch every 15 minutes. It runs in `merge` mode with the
+repository credential. Each run logs a structured decision for every
 reviewed PR and a scan summary. Find them in the CronJob's pod logs and in
 VictoriaLogs under namespace `cluster-maintainer`. Kubernetes keeps the last
-eight successful Jobs. For repositories with authenticated read requirements,
-or if anonymous traffic reaches GitHub's shared limit, provision the optional
-`renovate-repository-github` Secret with a repository read credential.
+eight successful Jobs.
 
 To add a private GitHub Project later, set `MAINTAINER_PROJECT` to the number
 of a private Project under `bibAtWork` and provision the
@@ -94,17 +92,20 @@ whenever the branch or PR moves.
 
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
-2. Keep branch protection with required checks and up-to-date branches. Set
-   the `Edge_GitOps` Actions variable `RENOVATE_MERGE_OWNER` to `cluster`.
-   Drain earlier GitHub merge jobs. A fresh Trivy workflow can then attest
-   successful CI and security checks for the exact base and PR head.
+2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies
+   the required status checks to the current branch head without bypass
+   actors. Keep the `Edge_GitOps` Actions variable `RENOVATE_MERGE_OWNER` set to
+   `cluster` so Actions attests CI and security for the reviewed revisions.
 3. Verify the pilot in an isolated copy using a test dependency and a failed
    required check. After a successful pilot, provision an SOPS-encrypted
    `renovate-repository-github` Secret in `cluster-maintainer` with key `token`.
    Scope the fine-grained token to `bibAtWork/Edge_GitOps`. Grant Pull requests
    read/write for PR feedback, Actions read and Commit statuses read for
    evidence, and Contents read/write for squash merges. Keep the identity
-   outside branch-protection bypass lists.
+   subject to the up-to-date checks. The cluster administrator rotates
+   `cluster/base/secrets/renovate-repository-github/secret.yaml` using the
+   repository's SOPS age recipient. Verify a successful scheduled run with the
+   replacement before revoking the old token.
 
 Set `MAINTAINER_MODE=review` to publish feedback, or `merge` to publish feedback
 and merge eligible updates. Both modes require the repository credential.
