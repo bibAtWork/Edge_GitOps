@@ -10,3 +10,5 @@ configMapGenerator:
     files:
       - maintainer.py
       - node_exporter.py
+      - ci_retries.py
+      - renovate_workflows.py=../../../../scripts/ci/renovate_workflows.py
