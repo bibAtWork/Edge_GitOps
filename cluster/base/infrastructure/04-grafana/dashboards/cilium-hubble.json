@@ -1,0 +1,58 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 12, "x": 0, "y": 0},
+      "id": 1, "title": "Agent targets", "type": "stat",
+      "targets": [{"expr": "sum(up{job=\"monitoring/cilium-agent\"})", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 4, "w": 12, "x": 12, "y": 0},
+      "id": 2, "title": "Managed endpoints", "type": "stat",
+      "targets": [{"expr": "sum(cilium_endpoint_state)", "refId": "A"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
+      "id": 3, "title": "Errors and warnings", "type": "timeseries",
+      "targets": [{"expr": "sum by(level)(rate(cilium_errors_warnings_total[5m]))", "refId": "A", "legendFormat": "{{level}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "cores"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4},
+      "id": 4, "title": "Agent CPU", "type": "timeseries",
+      "targets": [{"expr": "sum by(pod)(rate(cilium_process_cpu_seconds_total[5m]))", "refId": "A", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "id": 5, "title": "Agent memory", "type": "timeseries",
+      "targets": [{"expr": "sum by(pod)(cilium_process_resident_memory_bytes)", "refId": "A", "legendFormat": "{{pod}}"}]
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "id": 6, "title": "Packet drops by reason", "type": "timeseries",
+      "targets": [{"expr": "sum by(reason)(rate(cilium_drop_count_total[5m]))", "refId": "A", "legendFormat": "{{reason}}"}]
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": ["cilium", "network"],
+  "templating": {"list": []},
+  "time": {"from": "now-24h", "to": "now"},
+  "timezone": "browser",
+  "title": "Cilium Agent Metrics",
+  "uid": "vtuWtdumz",
+  "version": 1
+}

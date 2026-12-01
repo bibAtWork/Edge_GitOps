@@ -1,0 +1,131 @@
+# Grafana alert rule group "Storage Capacity Alerts", merged into the grafana HelmRelease values
+# by spec.valuesFrom (see helmrelease.yaml). Edit here, not in the HelmRelease.
+alerting:
+  rules-storage-capacity-alerts.yaml:
+    apiVersion: 1
+    groups:
+      # Added 2026-08-18 after an outage that was invisible until users hit
+      # it. The seaweedfs-csi-driver mount pod holds the FUSE daemon for
+      # EVERY SeaweedFS PVC on a node -- when it was OOMKilled (it had no
+      # resource limits, so the namespace LimitRange capped it at 256Mi),
+      # every mount became "transport endpoint is not connected" and all
+      # consumers got EIO at once. Grafana returned 500 on every request,
+      # immich-valkey went 0/1. Nothing alerted; the first signal was a
+      # human noticing a broken UI, and the failure looked like an
+      # application bug rather than a storage one.
+      #
+      # These two rules make that failure mode self-announcing. The restart
+      # alert is the important one -- a restart of this pod IS a
+      # cluster-wide storage incident, not a routine pod bounce -- and the
+      # memory rule is the early warning that should fire first.
+      # Filesystem-level capacity, deliberately not per-PVC. There are two
+      # filesystems on this node and each one is a shared failure domain:
+      # /var carries etcd, container images and EVERY local-path PVC, and
+      # /var/mnt/seaweedfs carries all SeaweedFS data. If either fills, a
+      # long list of unrelated workloads fails together.
+      #
+      # Per-PVC alerting is not used here for two reasons. kubelet_volume_
+      # stats_* is not exposed by the kubelet on this Talos node (the
+      # kubelet scrape works and returns ~1140 other series, but that
+      # family is absent, and the API server's kubelet proxy is blocked so
+      # it cannot be read directly either). And it would be misleading
+      # anyway: a local-path PVC's requested size is not enforced -- the
+      # volume is just a directory on /var -- so a PVC can quietly exceed
+      # its own request until the underlying disk is what actually runs out.
+      - orgId: 1
+        name: Storage Capacity Alerts
+        folder: Infrastructure
+        interval: 5m
+        rules:
+          - uid: system-disk-space-low
+            title: SystemDiskSpaceLow
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(node_filesystem_avail_bytes{mountpoint="/var"}) / min(node_filesystem_size_bytes{mountpoint="/var"})'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.15]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                System disk below 15% free -- etcd and every local-path volume share it
+              description: >-
+                /var backs etcd, the container image store and all local-path PVCs on this node. Running it out takes the control plane down with the workloads, so this is a cluster-level alert rather than a storage one. Find the consumers: du -sh /var/lib/local-path-provisioner/* and check container image usage. Bulk volumes can be moved to SeaweedFS (see docs/backlog.md); databases should not be.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: seaweedfs-disk-space-low
+            title: SeaweedFSDiskSpaceLow
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(node_filesystem_avail_bytes{mountpoint="/var/mnt/seaweedfs"}) / min(node_filesystem_size_bytes{mountpoint="/var/mnt/seaweedfs"})'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.20]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                SeaweedFS backing disk below 20% free
+              description: >-
+                The NVMe partition holding all SeaweedFS volume data is filling. Every SeaweedFS-backed PVC in the cluster draws from it, so this affects all of them at once rather than one workload -- including the recovery system's local backup repository, which shares this partition, not a separate disk. Check current usage per component and whether old volumes left over from migrations are still holding space.
+            labels:
+              severity: warning
+            isPaused: false

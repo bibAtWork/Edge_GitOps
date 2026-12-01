@@ -1,0 +1,1297 @@
+# Grafana alert rule group "Platform Health", merged into the grafana HelmRelease values
+# by spec.valuesFrom (see helmrelease.yaml). Edit here, not in the HelmRelease.
+alerting:
+  rules-platform-health.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: Platform Health
+        folder: Infrastructure
+        interval: 5m
+        rules:
+          # Two consecutive low-yield collector runs are evaluated against
+          # each search's own history by the application. A labeled source
+          # plot missing from extraction is exact evidence, not a nullable
+          # field-rate guess. One aggregate warning avoids per-search spam.
+          - uid: screener-ingestion-quality
+            title: ScreenerIngestionQualityDegraded
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    (sum(screener_ingestion_search_degraded) or vector(0))
+                    + (sum((screener_ingestion_plot_missing{provider="immoscout"} >= bool 2)
+                    * on(provider) (screener_ingestion_plot_labeled{provider="immoscout"} >= bool 20)) or vector(0))
+                    + (sum(screener_ingestion_query_success == bool 0) or vector(0))
+                    + (absent_over_time(screener_ingestion_query_success[20m]) or vector(0))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: Screener ingestion quality degraded
+              description: >-
+                A configured search had two fresh low-yield successes against its seven-day baseline,
+                at least two recent ImmoScout records had a labeled Grundstück value that extraction missed,
+                or the quality query failed. Inspect /health/ingestion on screener-web for the affected search
+                and counts, then compare recent collector Jobs and retained source evidence. CAO-SRE records a
+                read-only triage packet. The rule is one aggregate warning and clears when quality recovers.
+            labels:
+              severity: warning
+            isPaused: false
+          # One Certificate exists (homelab-wildcard-tls, gateway-system)
+          # and it fronts every HTTPS listener, so min() over the family is
+          # both the soonest expiry and the only one.
+          - uid: certificate-expiry-warning
+            title: CertificateExpiryWarning
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(certmanager_certificate_expiration_timestamp_seconds - time())'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1209600]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # OK here, Alerting on the critical rule below -- a missing
+            # metric is one fault and should page once, not twice.
+            noDataState: OK
+            execErrState: Error
+            for: 1h
+            annotations:
+              summary: >-
+                A TLS certificate expires in under 14 days
+              description: >-
+                cert-manager reports a certificate inside 14 days of expiry and it has not renewed. Check `kubectl describe certificate -n gateway-system homelab-wildcard-tls` and the cert-manager logs. This is the wildcard that fronts every HTTPS listener, so an expiry is a full outage of everything behind the Gateway, not a partial one.
+            labels:
+              severity: warning
+            isPaused: false
+          - uid: certificate-expiry-critical
+            title: CertificateExpiryCritical
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(certmanager_certificate_expiration_timestamp_seconds - time())'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [259200]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # Alerting: if the metric disappears, cert expiry is unobservable
+            # on the one certificate the whole Gateway depends on. Not
+            # knowing is the same risk as knowing it is close.
+            noDataState: Alerting
+            execErrState: Alerting
+            for: 1h
+            annotations:
+              summary: >-
+                A TLS certificate expires in under 3 days
+              description: >-
+                Renewal has not happened with three days left. Manual intervention is likely needed -- `kubectl delete certificaterequest -n gateway-system --all` forces cert-manager to retry. If this is firing on NoData instead, cert-manager is not being scraped and the expiry is simply unknown, which needs the same urgency.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: flux-reconciliation-error
+            title: FluxReconciliationError
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(increase(controller_runtime_reconcile_total{job="flux", result="error"}[10m])) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: >-
+                Flux is failing to reconcile
+              description: >-
+                A Flux controller is returning reconciliation errors, which means git is no longer being applied to the cluster -- changes merge and silently do not land. Start with `flux get kustomizations` and `flux get helmreleases -A`, then the failing controller's logs. `or vector(0)` keeps this at 0 rather than empty when healthy, so NoData means the Flux metrics stopped being scraped rather than that everything is fine.
+            labels:
+              severity: warning
+            isPaused: false
+          # Reconciliation errors are covered above. These target-level
+          # rules close the distinct blind spot where a controller or data
+          # plane disappears and therefore emits no error counter at all.
+          - uid: flux-controller-unavailable
+            title: FluxControllerUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(up{job="flux"} == 1) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [6]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                A Flux controller metrics target is unavailable
+              description: >-
+                Fewer than the six installed Flux controllers can be scraped. Reconciliation errors cannot detect a controller that is no longer running. Check `flux get all -A`, the controller Deployments in flux-system, and the flux-controllers VMPodScrape.
+            labels:
+              severity: critical
+            isPaused: false
+          # VMAlert evaluates the upstream Deployment mismatch rule but its
+          # notifier is a blackhole here. Grafana must watch the operator
+          # that builds vmagent's scrape configuration; a crash loop leaves
+          # existing targets running while new scrape changes silently stall.
+          - uid: victoria-metrics-operator-unavailable
+            title: VictoriaMetricsOperatorUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(kube_deployment_status_replicas_available{namespace="monitoring",deployment="vmstack-victoria-metrics-operator"}) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                VictoriaMetrics operator is unavailable
+              description: >-
+                The operator Deployment has no available replica, or kube-state-metrics no longer reports it. New scrape and alert configuration will not reconcile even though existing targets may still work. Check `kubectl -n monitoring get deploy vmstack-victoria-metrics-operator` and its pod logs, then verify the operator CRDs match the installed image.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: gateway-component-unavailable
+            title: GatewayComponentUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(max by (job) (up{job=~"envoy-gateway-controller|envoy-gateway-proxy"})) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [2]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                An Envoy Gateway control-plane or proxy target is unavailable
+              description: >-
+                The shared Gateway has lost either its Envoy Gateway controller or every serving proxy. Check the Deployments and pods in envoy-gateway-system, then the matching scrape target. The platform canary separately tests the public request and authentication path; this rule identifies the infrastructure tier that disappeared.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: otel-collector-target-unavailable
+            title: OTelCollectorTargetUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(max by (job) (up{job=~"otel-agent|otel-collector-gateway"})) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [2]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                An OpenTelemetry agent or gateway target is unavailable
+              description: >-
+                Either the node-agent tier or the shared gateway tier has no healthy scrape target. Check the otel-agent DaemonSet in monitoring-agents and otel-collector-gateway Deployment in monitoring. A surviving replica does not hide a failed target because this rule evaluates the minimum.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: otel-receiver-refusing-data
+            title: OTelReceiverRefusingData
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(increase({__name__=~"otelcol_receiver_refused_(log_records|metric_points|spans)"}[15m])) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                An OpenTelemetry collector is refusing incoming telemetry
+              description: >-
+                A collector receiver has rejected logs, metric points, or spans for at least ten minutes. Clients may retry, but sustained refusals risk data loss. Break down the matching metric by job, receiver, and transport, then check collector memory pressure and client/export rates.
+            labels:
+              severity: warning
+            isPaused: false
+          - uid: otel-export-failing
+            title: OTelExportFailing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(increase({__name__=~"otelcol_exporter_send_failed_(log_records|metric_points|spans)"}[15m])) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                An OpenTelemetry exporter cannot deliver telemetry
+              description: >-
+                A collector exporter has failed to send logs, metric points, or spans for at least ten minutes. Retries can prevent immediate loss, but a sustained failure eventually fills queues or drops data. Break down the metric by job and exporter, then check VictoriaMetrics, VictoriaLogs, VictoriaTraces, and the collector network policies.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: postgresql-instance-unavailable
+            title: PostgreSQLInstanceUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'min(cnpg_collector_up)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                A CloudNativePG instance is unavailable
+              description: >-
+                CloudNativePG reports at least one PostgreSQL instance down, or metrics from every database instance have disappeared. Check `kubectl get clusters.postgresql.cnpg.io -A` and the affected instance pods. Recovery point age, failed validation, and offsite promotion remain covered by the dedicated Recovery alerts.
+            labels:
+              severity: critical
+            isPaused: false
+          # A failed Job deserves prompt attention; its terminal pod's continued
+          # existence does not. Limit the alert to the first day after failure
+          # so retained Job history cannot send the same warning indefinitely.
+          - uid: recent-failed-jobs
+            title: RecentFailedJobs
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    sum by (namespace, job_name) ((kube_job_status_failed{reason!=""} > 0)
+                    and on (namespace, job_name) (time() - kube_job_created < 86400))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 5m
+            annotations:
+              summary: >-
+                Job {{ "{{" }} $labels.namespace }}/{{ "{{" }} $labels.job_name }} failed
+              description: >-
+                Inspect the failed Job and its pod logs. This alert tracks Jobs created in the last 24 hours; terminal pod retention is handled separately from workload health.
+            labels:
+              severity: warning
+            isPaused: false
+          # Argo Workflows can enter Error before any pod is created, or
+          # Failed after a step fails. VictoriaMetrics increase() counts a
+          # newly appearing phase series at its first observed value; the
+          # Prometheus-compatible variant misses the first Error event.
+          - uid: recent-failed-recovery-workflow
+            title: RecentFailedRecoveryWorkflow
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    sum(increase(argo_workflows_total_count{namespace="backup-system",phase=~"Failed|Error"}[1h])) or vector(0)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 1m
+            annotations:
+              summary: >-
+                A recovery Workflow failed or errored in the last hour
+              description: >-
+                Inspect recent Workflows in backup-system and their terminal messages. The Argo controller outcome counter detects both pre-pod Errors and failed steps; this alert resolves after the one-hour window instead of repeating for retained history.
+            labels:
+              severity: warning
+            isPaused: false
+          # Each schedule against its own allowance, expressed as a ratio so
+          # one threshold covers all three: daily 25h, weekly 8d, monthly
+          # 32d. Above 1 means that schedule is past its own deadline. The
+          # selectors are disjoint, so `or` unions them rather than masking.
+          - uid: log-ingestion-stalled
+            title: LogIngestionStalled
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    sum(increase(vl_rows_ingested_total[30m])) or vector(0)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: >-
+                Nothing is reaching VictoriaLogs -- the log pipeline has stopped
+              description: >-
+                Steady state is roughly 57 rows/sec, so zero across 30 minutes means the otel agent has stopped shipping rather than the cluster having gone quiet. This is primarily an AUDIT alert. The API server keeps only about 6 hours of audit history on the node -- maxbackup 10 x maxsize 100MB fills long before the 30-day maxage is ever reached -- and VictoriaLogs, at 90 days, is the durable copy. While this is firing, audit records are rotating off the node and are gone permanently, which is why the ~45 minutes it takes to fire is deliberately a small fraction of that 6-hour budget. Check the otel-agent DaemonSet in monitoring-agents first. NoData alerts because a pipeline that stops publishing this metric is indistinguishable from one that stopped working.
+            labels:
+              severity: critical
+          - uid: alert-rule-evaluation-failing
+            title: AlertRuleEvaluationFailing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    sum(increase(grafana_alerting_rule_evaluation_failures_total[15m])) or vector(0)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: NoData
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                Grafana is failing to evaluate alert rules -- alerts are silently unreliable
+              description: >-
+                A rule that cannot be evaluated reports inactive, which is indistinguishable from a rule whose condition is false. Every alert in this stack is therefore untrustworthy while this fires. Usual causes are a datasource that stopped answering or a rule whose query became invalid; check the Grafana logs and the victoriametrics datasource. NOTE THE LIMIT OF THIS RULE: it is itself a Grafana rule, so it cannot detect the case where Grafana has restarted and NOTHING has evaluated yet -- it would be equally unevaluated. That blind window is addressed by shortening `for` on the rules whose condition is persistent, not by this alert. What this catches is Grafana running while evaluation is broken.
+            labels:
+              severity: critical
+          - uid: node-memory-pressure
+            title: NodeMemoryPressure
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    max(100 * (1 - (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [85]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: NoData
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: >-
+                Node memory is genuinely under pressure
+              description: >-
+                This watches memory ACTUALLY IN USE, which is the thing that OOM-kills pods. It deliberately does not watch the limits-to-allocatable ratio, which reads 127% and is not a fault: bounding a previously unlimited container raises that number while improving governance, so the headline metric moves the wrong way when things get better. Requests are at 36%, so the scheduler has room; the exposure is the gap between what is requested and what may be consumed on a node with nowhere to reschedule. Threshold is measured rather than guessed - observed usage sits in a 41-45% band with a 7-day peak of 45.1%, so 85% is well clear of normal and means something has genuinely changed. On a single node there is no eviction target, so this is the warning before an OOM kill rather than before a reschedule.
+            labels:
+              severity: warning
+          - uid: etcd-metrics-absent
+            title: EtcdMetricsAbsent
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    absent(etcd_server_has_leader) or vector(0)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: >-
+                etcd is publishing no metrics at all
+              description: >-
+                The etcd leader metric has disappeared for fifteen minutes. Check that cluster.etcd.extraArgs.listen-metrics-urls is still set on the machineconfig (applied out-of-band via talosctl, so a node rebuilt from a stale config loses it silently) and that the VMNodeScrape control-plane selector still matches. Other etcd rules may have no data while this rule reports the missing scrape.
+            labels:
+              severity: warning
+          - uid: etcd-no-leader
+            title: EtcdNoLeader
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    min(etcd_server_has_leader)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: NoData
+            execErrState: Error
+            for: 5m
+            annotations:
+              summary: >-
+                etcd has no leader -- the cluster cannot accept writes
+              description: >-
+                Without a leader etcd accepts no writes, so the API server cannot persist anything: no scheduling, no scaling, no config changes. On this single-node cluster there is no second member to take over, so this is a full outage rather than a failover. Check `talosctl etcd status` and `talosctl service etcd`. NoData is deliberately not Alerting here -- EtcdMetricsAbsent already covers that case with better wording, and duplicating it would mean two alerts for one fault.
+            labels:
+              severity: critical
+          - uid: etcd-database-size-high
+            title: EtcdDatabaseSizeHigh
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    max(etcd_mvcc_db_total_size_in_bytes / etcd_server_quota_backend_bytes)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.8]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: NoData
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: >-
+                etcd database is approaching its backend quota
+              description: >-
+                Above 80% of the backend quota. On reaching the quota etcd raises NOSPACE and goes read-only, taking the API server with it -- without warning, which is the specific scenario this rule exists to prevent. The usual cause is accumulated revisions rather than real data: `talosctl etcd status` shows DB SIZE against IN USE, and a large gap between them means a defrag will reclaim it. Compaction runs automatically; defrag does not.
+            labels:
+              severity: critical
+          - uid: etcd-high-fsync-latency
+            title: EtcdHighFsyncLatency
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    histogram_quantile(0.99,
+                    sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.5]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: NoData
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: >-
+                etcd WAL fsync p99 latency is high
+              description: >-
+                etcd fsyncs every write to the WAL before acknowledging it, so this latency is a floor under every write in the cluster. Sustained values above 500ms mean the disk is the bottleneck and etcd starts missing heartbeats, which on a multi-node cluster triggers spurious leader elections. p99 rather than an average on purpose: the tail causes the timeouts and an average hides it. Correlate with Longhorn and SeaweedFS I/O on the same disk before concluding etcd is at fault.
+            labels:
+              severity: warning
+          - uid: trivy-config-audit-critical
+            title: TrivyConfigAuditCritical
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'sum(trivy_resource_configaudits{severity="Critical"}) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: >-
+                Trivy found CRITICAL config-audit findings
+              description: >-
+                Workload misconfiguration, distinct from the image CVE rules. Run `kubectl get configauditreports -A --sort-by=.metadata.creationTimestamp`. A Critical finding would be new relative to the current zero baseline. This rule is a canary for the first Critical; the standing High population is reviewed through TrivyConfigAuditHighRise below, because an absolute-count rule would fire permanently.
+            labels:
+              severity: warning
+            isPaused: false
+          # The Critical rule above cannot fire today and is not meant to:
+          # Trivy's config-audit checks top out at High on this cluster, so
+          # `severity="Critical"` is structurally 0 and the rule is a canary
+          # for the first such finding.
+          # Compare each report to its own previous value. A cluster-wide
+          # sum can rise because stale reports appeared while unrelated
+          # reports disappeared, then oscillate as rollouts retain old
+          # ReplicaSets. Normalize ReplicaSet reports to their Deployment
+          # owner and count only the active revision at each point in time.
+          # Other resource kinds retain their kind/name identity. WITH is
+          # supported by this VictoriaMetrics datasource and keeps the
+          # current and previous sides auditable.
+          - uid: trivy-config-audit-high-rise
+            title: TrivyConfigAuditHighRise
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 90000
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    WITH (
+                      current_rs = max by (exported_namespace, owner_name) (
+                        label_replace(trivy_resource_configaudits{severity="High",resource_kind="ReplicaSet"}, "replicaset", "$1", "resource_name", "(.*)")
+                        * on (exported_namespace, replicaset) group_left (owner_name)
+                          label_replace(kube_replicaset_owner{owner_kind="Deployment",owner_is_controller="true"}
+                            and on (namespace, replicaset) (kube_replicaset_spec_replicas > 0),
+                            "exported_namespace", "$1", "namespace", "(.*)")),
+                      previous_rs = max by (exported_namespace, owner_name) (
+                        label_replace(trivy_resource_configaudits{severity="High",resource_kind="ReplicaSet"} offset 24h, "replicaset", "$1", "resource_name", "(.*)")
+                        * on (exported_namespace, replicaset) group_left (owner_name)
+                          label_replace((kube_replicaset_owner{owner_kind="Deployment",owner_is_controller="true"} offset 24h)
+                            and on (namespace, replicaset) (kube_replicaset_spec_replicas offset 24h > 0),
+                            "exported_namespace", "$1", "namespace", "(.*)")),
+                      current_other = sum by (exported_namespace, resource_kind, resource_name) (trivy_resource_configaudits{severity="High",resource_kind!="ReplicaSet"}),
+                      previous_other = sum by (exported_namespace, resource_kind, resource_name) (trivy_resource_configaudits{severity="High",resource_kind!="ReplicaSet"} offset 24h),
+                      current = current_rs or current_other,
+                      previous = previous_rs or previous_other
+                    )
+                    (current - on (exported_namespace, owner_name, resource_kind, resource_name)
+                      (previous or on (exported_namespace, owner_name, resource_kind, resource_name) current * 0)) > 0
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: >-
+                HIGH config-audit findings increased on {{ "{{" }} if $labels.owner_name }}Deployment {{ "{{" }} $labels.exported_namespace }}/{{ "{{" }} $labels.owner_name }}{{ "{{" }} else }}{{ "{{" }} $labels.resource_kind }} {{ "{{" }} $labels.exported_namespace }}/{{ "{{" }} $labels.resource_name }}{{ "{{" }} end }}
+              description: >-
+                Compare this workload's current ConfigAuditReport with its report from 24 hours ago; inspect `.report.checks[] | select(.severity == "HIGH")`. ReplicaSet findings are attributed to the active Deployment revision so a rollout does not count retained reports as new findings.
+            labels:
+              severity: warning
+            isPaused: false
+          # Delta, not an absolute count, and the 62 findings this fired on
+          # when first deployed are why.
+          #
+          # All 62 were triaged 2026-09-04. 61 of them are on roles this
+          # repo cannot change:
+          #
+          #   13  Kubernetes built-ins -- system:*, cluster-admin, admin,
+          #       edit, view. Shipped by Kubernetes, reverted if edited.
+          #   26  upstream chart/operator roles -- kyverno:* (6),
+          #       cert-manager-* (6), victoria-metrics/vmstack (4),
+          #       envoy-gateway (2), flux (3), longhorn, cilium-operator,
+          #       cloudnative-pg, reloader, trivy-operator. Reverted on the
+          #       next chart upgrade.
+          #    3  namespaced Roles, all Helm-managed: longhorn, velero-server,
+          #       tailscale operator.
+          #
+          # The 62nd is kubescape-scan, the only one this repo authors, and
+          # it is a false positive: AVD-KSV-0046 flags wildcard RESOURCES
+          # without regard to the verbs, and that role holds get/list/watch
+          # and nothing else. A cluster posture scanner that cannot read
+          # every resource cannot scan every resource.
+          #
+          # So the absolute count cannot reach zero, and an alert that is
+          # always firing is one nobody reads -- the failure mode Agent.md
+          # records under "an alert that is always on". Its prescription is
+          # this: compare against the previous day so a known-bad baseline
+          # cancels and only NEW findings fire. Same shape as
+          # SeaweedFSUnreadableBackupObjects, for the same reason.
+          #
+          # Scoping by name instead was considered and does not work: the
+          # only distinguishing label Trivy puts on these series is `name`,
+          # and it carries the hashed report name (clusterrole-54cdc9b678),
+          # not the ClusterRole's. There is nothing readable to exclude on.
+          #
+          # The trade is explicit: a new finding that persists past 24h
+          # stops alerting once the baseline absorbs it. That is acceptable
+          # here because a rise is the actionable signal -- the standing 62
+          # are already recorded in docs/backlog.md rather than depending on
+          # this rule to keep saying so.
+          #
+          # Both sides are guarded with `or vector(0)`, verified live: with
+          # the metric absent the expression returns 0 rather than empty, so
+          # NoData continues to mean "Trivy stopped reporting" and not
+          # "nothing is wrong".
+          - uid: trivy-rbac-critical
+            title: TrivyRBACCritical
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 90000
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: '((sum(trivy_role_rbacassessments{severity="Critical"}) or vector(0)) + (sum(trivy_clusterrole_clusterrbacassessments{severity="Critical"}) or vector(0))) - ((sum(trivy_role_rbacassessments{severity="Critical"} offset 24h) or vector(0)) + (sum(trivy_clusterrole_clusterrbacassessments{severity="Critical"} offset 24h) or vector(0)))'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: >-
+                New CRITICAL RBAC findings appeared in the last 24h
+              description: >-
+                This fires on a RISE, not on the total -- 62 findings are a known, triaged baseline that cancels out (see docs/backlog.md and the comment above this rule). A positive delta means a role gained a critical permission since yesterday, which is the part worth waking up for. Identify it with `kubectl get clusterrbacassessmentreports` and `kubectl get rbacassessmentreports -A`, then read the checks -- the report name is hashed, so resolve the real role via its ownerReference. If the new finding is on an upstream chart role it will have arrived with a chart bump, in which case the question is whether that bump is acceptable rather than whether the role can be edited.
+            labels:
+              severity: warning
+            isPaused: false
+          # kubescape's weekly NSA/MITRE posture scan.
+          #
+          # These read kubescape's OWN metric names and its OWN `severity`
+          # label, because --format prometheus emits both natively. An
+          # earlier revision parsed the JSON report and derived severity
+          # from each control's scoreFactor -- that reinvented a mapping
+          # kubescape already publishes, and got a different answer.
+          #
+          # Push metrics from a WEEKLY job, so both rules wrap in
+          # last_over_time over a window wider than the cadence. An instant
+          # query returns nothing for six days out of seven.
+          - uid: kubescape-critical-control-failing
+            title: KubescapeCriticalControlFailing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 691200
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'max(last_over_time(kubescape_control_count_resources_failed{severity="Critical"}[8d])) or vector(0)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # OK, not Alerting: absence here means the scan has not run,
+            # which is what KubescapeScanStale is for. Two rules firing on
+            # one cause is how a channel stops being read.
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: >-
+                A CRITICAL kubescape control has failing resources
+              description: >-
+                Measured 2026-09-04, the cluster has 3 Critical-severity controls and all of them pass -- the 28 failing controls are 10 High, 14 Medium and 4 Low. So this firing means a resource started failing a control kubescape rates Critical, not that the baseline is bad. The full report for every run is in VictoriaLogs; query `kubernetes_container_name:"publish" AND kubernetes_namespace_name:"kubescape"` and read the kubescape_control_* lines, each of which carries the control name, its severity and a docs link.
+            labels:
+              severity: critical
+            isPaused: false
+          - uid: kubescape-scan-stale
+            title: KubescapeScanStale
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 1209600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'time() - last_over_time(kubescape_scan_last_run_timestamp[14d])'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [864000]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # Alerting on NoData: a scan that never ran and a scan whose
+            # metrics never arrived are the same outcome -- no posture
+            # signal -- and the whole point of this pair is that the
+            # previous job reported nothing for its entire life.
+            noDataState: Alerting
+            execErrState: Error
+            for: 1h
+            annotations:
+              summary: >-
+                The kubescape posture scan has not reported in over 10 days
+              description: >-
+                The scan runs Sundays at 02:00, so 10 days means at least one run was missed entirely rather than merely delayed. Check `kubectl get cronjob kubescape-scan -n kubescape` and the last Job's logs. kubescape_scan_last_run_timestamp is appended by the job itself rather than emitted by kubescape, so this can also mean the publish step failed after a successful scan -- the report would still be in VictoriaLogs in that case.
+            labels:
+              severity: warning
+            isPaused: false

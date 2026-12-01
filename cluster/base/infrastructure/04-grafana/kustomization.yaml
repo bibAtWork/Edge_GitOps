@@ -7,3 +7,44 @@ resources:
   - alert-state-pvc.yaml
   - admin-secret.yaml
   - grafana-oauth-secret.yaml
+
+# disableNameSuffixHash: the HelmRelease references these ConfigMaps by name
+# (dashboardsConfigMaps, valuesFrom), and kustomize's nameReference does not
+# reach into either. Flux's helm-controller watches valuesFrom ConfigMaps and
+# re-reconciles when one changes, and the mounted dashboards ConfigMap updates in
+# place, so the hash is not needed to propagate a change.
+configMapGenerator:
+  - name: grafana-dashboards-default
+    namespace: monitoring
+    options:
+      disableNameSuffixHash: true
+    files:
+      - dashboards/cilium-hubble.json
+      - dashboards/envoy-gateway-overview.json
+      - dashboards/envoy-overview.json
+      - dashboards/kubernetes-cluster.json
+      - dashboards/node-exporter.json
+      - dashboards/node-exporter-use-method.json
+      - dashboards/real-estate-lakehouse-bi.json
+      - dashboards/resource-efficiency.json
+      - dashboards/trivy-operator.json
+  - name: grafana-alert-rules
+    namespace: monitoring
+    options:
+      disableNameSuffixHash: true
+    files:
+      - alerting/rules-monitoring-availability.yaml
+      - alerting/rules-image-cve-inventory.yaml
+      - alerting/rules-trivy-cve-alerts.yaml
+      - alerting/rules-trivy-scan-health.yaml
+      - alerting/rules-log-security-alerts.yaml
+      - alerting/rules-security-tool-alerts.yaml
+      - alerting/rules-gateway-auth-alerts.yaml
+      - alerting/rules-storage-capacity-alerts.yaml
+      - alerting/rules-backup-alerts.yaml
+      - alerting/rules-system-upgrade-alerts.yaml
+      - alerting/rules-screener-sre-triggers.yaml
+      - alerting/rules-synthetic-availability.yaml
+      - alerting/rules-cao-gate-health.yaml
+      - alerting/rules-platform-health.yaml
+      - alerting/rules-listing-notifications.yaml
