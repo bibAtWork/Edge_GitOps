@@ -150,7 +150,8 @@ spec:
           rules:
             http:
               - method: GET
-                path: '/api/v1/query'
+                # Cilium matches Envoy's :path, including the query string.
+                path: '^/api/v1/query(\?.*)?$'
     - toEntities: [world]
       toPorts:
         - ports:
