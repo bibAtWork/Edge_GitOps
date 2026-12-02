@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import yaml
 
+from scripts.ci.common import grafana_alert_groups
+
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location(
     "cve_inventory", ROOT / "cluster/base/infrastructure/30-image-cve-alerts/cve_inventory.py")
@@ -38,9 +40,7 @@ def fixtures(kind="ReplicaSet"):
 
 class CVEInventory(unittest.TestCase):
     def test_standing_digest_groups_same_digest_and_repeats_weekly(self):
-        release = yaml.safe_load((ROOT / "cluster/base/infrastructure/04-grafana/helmrelease.yaml").read_text(encoding="utf-8"))
-        rules = {r["uid"]: r for g in release["spec"]["values"]["alerting"]["rules.yaml"]["groups"]
-                 for r in g["rules"]}
+        rules = {r["uid"]: r for g in grafana_alert_groups() for r in g["rules"]}
         for uid in ("trivy-critical-cve", "trivy-high-critical-tracking"):
             expr = rules[uid]["data"][0]["model"]["expr"]
             self.assertIn("max by (image_registry, image_repository, image_digest)", expr)
@@ -55,8 +55,7 @@ class CVEInventory(unittest.TestCase):
             self.assertEqual(event["group_interval"], "10m")
 
     def test_inventory_alerts_evaluate_within_their_confirmation_windows(self):
-        release = yaml.safe_load((ROOT / "cluster/base/infrastructure/04-grafana/helmrelease.yaml").read_text(encoding="utf-8"))
-        groups = release["spec"]["values"]["alerting"]["rules.yaml"]["groups"]
+        groups = grafana_alert_groups()
         wanted = {"ImageNewCriticalCVE", "ImageCVEFixAvailable", "ImageCVEInventoryStale"}
         covered = set()
         for group in groups:

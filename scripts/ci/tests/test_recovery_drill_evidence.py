@@ -6,6 +6,8 @@ import unittest
 
 import yaml
 
+from scripts.ci.common import grafana_alert_groups
+
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = importlib.util.spec_from_file_location(
@@ -44,9 +46,7 @@ class EvidenceVolume(unittest.TestCase):
         self.assertIn("keycloak must schedule", drills.drill_coverage_errors(actual, {"keycloak"})[0])
 
     def test_recovery_failure_alert_uses_workflow_outcomes(self):
-        release = yaml.safe_load((ROOT / "cluster/base/infrastructure/04-grafana/helmrelease.yaml").read_text(encoding="utf-8"))
-        rules = {r["uid"]: r for g in release["spec"]["values"]["alerting"]["rules.yaml"]["groups"]
-                 for r in g["rules"]}
+        rules = {r["uid"]: r for g in grafana_alert_groups() for r in g["rules"]}
         expr = rules["recent-failed-recovery-workflow"]["data"][0]["model"]["expr"]
         self.assertIn('increase(argo_workflows_total_count{namespace="backup-system",phase=~"Failed|Error"}[1h])', expr)
         self.assertNotIn("kube_pod_status_phase", expr)
