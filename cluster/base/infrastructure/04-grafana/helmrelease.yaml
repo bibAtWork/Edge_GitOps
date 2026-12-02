@@ -127,7 +127,7 @@ spec:
               ],
               "timezone": "browser",
               "schemaVersion": 39,
-              "version": 8,
+              "version": 9,
               "refresh": "1d",
               "time": {
                 "from": "now-1y",
@@ -196,6 +196,55 @@ spec:
                         "DE2",
                         "DE7"
                       ]
+                    }
+                  },
+                  {
+                    "name": "age_geography",
+                    "label": "Age distribution · geography",
+                    "type": "query",
+                    "datasource": {
+                      "type": "yesoreyeram-infinity-datasource",
+                      "uid": "screener-rate-history"
+                    },
+                    "query": {
+                      "queryType": "infinity",
+                      "query": "",
+                      "infinityQuery": {
+                        "type": "json",
+                        "source": "url",
+                        "parser": "backend",
+                        "format": "table",
+                        "root_selector": "rows",
+                        "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=geographies",
+                        "url_options": {
+                          "method": "GET"
+                        },
+                        "columns": [
+                          {
+                            "selector": "__text",
+                            "text": "__text",
+                            "type": "string"
+                          },
+                          {
+                            "selector": "__value",
+                            "text": "__value",
+                            "type": "string"
+                          }
+                        ],
+                        "refId": "variable",
+                        "datasource": {
+                          "type": "yesoreyeram-infinity-datasource",
+                          "uid": "screener-rate-history"
+                        }
+                      }
+                    },
+                    "refresh": 1,
+                    "multi": false,
+                    "includeAll": false,
+                    "options": [],
+                    "current": {
+                      "text": "Germany",
+                      "value": "DE"
                     }
                   },
                   {
@@ -1594,13 +1643,355 @@ spec:
                   "description": "Defaults are Stuttgart and Karlsruhe (Baden-Württemberg), Munich (Bayern), and Frankfurt and Wiesbaden (Hessen). These are city indices, not state-wide indices. Select any imported GREIX apartment cities above. Nominal, quality-adjusted completed-sale indices are rebased independently to each city's 2025 annual average = 100; they are not asking-price series."
                 },
                 {
+                  "id": 93,
+                  "title": "Population by five-year age band · latest edition",
+                  "type": "barchart",
+                  "datasource": {
+                    "type": "yesoreyeram-infinity-datasource",
+                    "uid": "screener-rate-history"
+                  },
+                  "description": "Share of residents with a published age, for the selected geography. The last band includes everyone aged 85 and over.",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 82,
+                    "w": 12,
+                    "h": 10
+                  },
+                  "fieldConfig": {
+                    "defaults": {
+                      "unit": "percent",
+                      "min": 0,
+                      "decimals": 1
+                    },
+                    "overrides": []
+                  },
+                  "options": {
+                    "legend": {
+                      "displayMode": "list",
+                      "placement": "bottom",
+                      "showLegend": false
+                    },
+                    "tooltip": {
+                      "mode": "multi",
+                      "sort": "none"
+                    },
+                    "xField": "Age band",
+                    "orientation": "vertical",
+                    "stacking": "none",
+                    "xTickLabelRotation": 0,
+                    "groupWidth": 0.8,
+                    "barWidth": 0.86
+                  },
+                  "targets": [
+                    {
+                      "type": "json",
+                      "source": "url",
+                      "parser": "backend",
+                      "format": "table",
+                      "root_selector": "rows",
+                      "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=distribution&geo=${age_geography:percentencode}",
+                      "url_options": {
+                        "method": "GET"
+                      },
+                      "columns": [
+                        {
+                          "selector": "age",
+                          "text": "Age band",
+                          "type": "string"
+                        },
+                        {
+                          "selector": "share",
+                          "text": "Population share",
+                          "type": "number"
+                        }
+                      ],
+                      "refId": "A",
+                      "datasource": {
+                        "type": "yesoreyeram-infinity-datasource",
+                        "uid": "screener-rate-history"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": 94,
+                  "title": "Population age structure over time",
+                  "type": "timeseries",
+                  "datasource": {
+                    "type": "yesoreyeram-infinity-datasource",
+                    "uid": "screener-rate-history"
+                  },
+                  "description": "Historical age shares. Eurostat observations use 1 January. Geographic Europe uses UN mid-year estimates.",
+                  "gridPos": {
+                    "x": 12,
+                    "y": 82,
+                    "w": 12,
+                    "h": 10
+                  },
+                  "fieldConfig": {
+                    "defaults": {
+                      "unit": "percent",
+                      "min": 0,
+                      "decimals": 1,
+                      "custom": {
+                        "drawStyle": "line",
+                        "lineInterpolation": "linear",
+                        "fillOpacity": 55,
+                        "showPoints": "never",
+                        "spanNulls": false,
+                        "stacking": {
+                          "mode": "normal",
+                          "group": "A"
+                        }
+                      },
+                      "max": 100
+                    },
+                    "overrides": []
+                  },
+                  "options": {
+                    "legend": {
+                      "displayMode": "list",
+                      "placement": "bottom",
+                      "showLegend": true
+                    },
+                    "tooltip": {
+                      "mode": "multi",
+                      "sort": "none"
+                    }
+                  },
+                  "targets": [
+                    {
+                      "type": "json",
+                      "source": "url",
+                      "parser": "backend",
+                      "format": "timeseries",
+                      "root_selector": "rows",
+                      "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=history&geo=${age_geography:percentencode}",
+                      "url_options": {
+                        "method": "GET"
+                      },
+                      "columns": [
+                        {
+                          "selector": "time",
+                          "text": "Time",
+                          "type": "timestamp"
+                        },
+                        {
+                          "selector": "under_15",
+                          "text": "0–14",
+                          "type": "number"
+                        },
+                        {
+                          "selector": "age_15_64",
+                          "text": "15–64",
+                          "type": "number"
+                        },
+                        {
+                          "selector": "age_65_plus",
+                          "text": "65+",
+                          "type": "number"
+                        }
+                      ],
+                      "refId": "A",
+                      "datasource": {
+                        "type": "yesoreyeram-infinity-datasource",
+                        "uid": "screener-rate-history"
+                      }
+                    }
+                  ],
+                  "timeFrom": "80y"
+                },
+                {
+                  "id": 95,
+                  "title": "Old-age dependency · Germany and EU-27",
+                  "type": "timeseries",
+                  "datasource": {
+                    "type": "yesoreyeram-infinity-datasource",
+                    "uid": "screener-rate-history"
+                  },
+                  "description": "Residents aged 65 or older per 100 residents aged 15–64, calculated from Eurostat age counts for 1 January. The EU-27 series uses the fixed 2020 membership.",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 92,
+                    "w": 12,
+                    "h": 10
+                  },
+                  "fieldConfig": {
+                    "defaults": {
+                      "unit": "percent",
+                      "min": 0,
+                      "decimals": 1,
+                      "custom": {
+                        "drawStyle": "line",
+                        "lineInterpolation": "linear",
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                      }
+                    },
+                    "overrides": []
+                  },
+                  "options": {
+                    "legend": {
+                      "displayMode": "list",
+                      "placement": "bottom",
+                      "showLegend": true
+                    },
+                    "tooltip": {
+                      "mode": "multi",
+                      "sort": "none"
+                    }
+                  },
+                  "targets": [
+                    {
+                      "type": "json",
+                      "source": "url",
+                      "parser": "backend",
+                      "format": "timeseries",
+                      "root_selector": "rows",
+                      "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=history&geo=DE",
+                      "url_options": {
+                        "method": "GET"
+                      },
+                      "columns": [
+                        {
+                          "selector": "time",
+                          "text": "Time",
+                          "type": "timestamp"
+                        },
+                        {
+                          "selector": "old_age_dependency",
+                          "text": "Germany",
+                          "type": "number"
+                        }
+                      ],
+                      "refId": "A",
+                      "datasource": {
+                        "type": "yesoreyeram-infinity-datasource",
+                        "uid": "screener-rate-history"
+                      }
+                    },
+                    {
+                      "type": "json",
+                      "source": "url",
+                      "parser": "backend",
+                      "format": "timeseries",
+                      "root_selector": "rows",
+                      "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=history&geo=EU27_2020",
+                      "url_options": {
+                        "method": "GET"
+                      },
+                      "columns": [
+                        {
+                          "selector": "time",
+                          "text": "Time",
+                          "type": "timestamp"
+                        },
+                        {
+                          "selector": "old_age_dependency",
+                          "text": "EU-27",
+                          "type": "number"
+                        }
+                      ],
+                      "refId": "B",
+                      "datasource": {
+                        "type": "yesoreyeram-infinity-datasource",
+                        "uid": "screener-rate-history"
+                      }
+                    }
+                  ],
+                  "timeFrom": "80y"
+                },
+                {
+                  "id": 96,
+                  "title": "Europe (UN) · age structure projection to 2100",
+                  "type": "barchart",
+                  "datasource": {
+                    "type": "yesoreyeram-infinity-datasource",
+                    "uid": "screener-rate-history"
+                  },
+                  "description": "UN World Population Prospects 2024 medium projection for geographic Europe. Mid-year shares by broad age band.",
+                  "gridPos": {
+                    "x": 12,
+                    "y": 92,
+                    "w": 12,
+                    "h": 10
+                  },
+                  "fieldConfig": {
+                    "defaults": {
+                      "unit": "percent",
+                      "min": 0,
+                      "decimals": 1,
+                      "max": 100
+                    },
+                    "overrides": []
+                  },
+                  "options": {
+                    "legend": {
+                      "displayMode": "list",
+                      "placement": "bottom",
+                      "showLegend": true
+                    },
+                    "tooltip": {
+                      "mode": "multi",
+                      "sort": "none"
+                    },
+                    "xField": "Year",
+                    "orientation": "vertical",
+                    "stacking": "normal",
+                    "xTickLabelRotation": 0,
+                    "groupWidth": 0.8,
+                    "barWidth": 0.86
+                  },
+                  "targets": [
+                    {
+                      "type": "json",
+                      "source": "url",
+                      "parser": "backend",
+                      "format": "table",
+                      "root_selector": "rows",
+                      "url": "http://screener-web.real-estate-screener.svc:3000/api/population-age?view=projection&geo=UN_EUROPE",
+                      "url_options": {
+                        "method": "GET"
+                      },
+                      "columns": [
+                        {
+                          "selector": "year",
+                          "text": "Year",
+                          "type": "string"
+                        },
+                        {
+                          "selector": "under_15",
+                          "text": "0–14",
+                          "type": "number"
+                        },
+                        {
+                          "selector": "age_15_64",
+                          "text": "15–64",
+                          "type": "number"
+                        },
+                        {
+                          "selector": "age_65_plus",
+                          "text": "65+",
+                          "type": "number"
+                        }
+                      ],
+                      "refId": "A",
+                      "datasource": {
+                        "type": "yesoreyeram-infinity-datasource",
+                        "uid": "screener-rate-history"
+                      }
+                    }
+                  ]
+                },
+                {
                   "id": 43,
                   "title": "Micro data · listings and regional asking prices",
                   "type": "row",
                   "collapsed": false,
                   "gridPos": {
                     "x": 0,
-                    "y": 82,
+                    "y": 102,
                     "w": 24,
                     "h": 1
                   },
@@ -1616,7 +2007,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 83,
+                    "y": 103,
                     "w": 8,
                     "h": 8
                   },
@@ -1664,7 +2055,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 8,
-                    "y": 83,
+                    "y": 103,
                     "w": 8,
                     "h": 8
                   },
@@ -1712,7 +2103,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 16,
-                    "y": 83,
+                    "y": 103,
                     "w": 8,
                     "h": 8
                   },
@@ -1760,7 +2151,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 91,
+                    "y": 111,
                     "w": 8,
                     "h": 8
                   },
@@ -1808,7 +2199,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 8,
-                    "y": 91,
+                    "y": 111,
                     "w": 8,
                     "h": 8
                   },
@@ -1856,7 +2247,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 16,
-                    "y": 91,
+                    "y": 111,
                     "w": 8,
                     "h": 8
                   },
@@ -1904,7 +2295,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 99,
+                    "y": 119,
                     "w": 8,
                     "h": 8
                   },
@@ -1952,7 +2343,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 8,
-                    "y": 99,
+                    "y": 119,
                     "w": 8,
                     "h": 8
                   },
@@ -2000,7 +2391,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 16,
-                    "y": 99,
+                    "y": 119,
                     "w": 8,
                     "h": 8
                   },
@@ -2048,7 +2439,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 107,
+                    "y": 127,
                     "w": 8,
                     "h": 8
                   },
@@ -2096,7 +2487,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 8,
-                    "y": 107,
+                    "y": 127,
                     "w": 8,
                     "h": 8
                   },
@@ -2144,7 +2535,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 16,
-                    "y": 107,
+                    "y": 127,
                     "w": 8,
                     "h": 8
                   },
@@ -2192,7 +2583,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 115,
+                    "y": 135,
                     "w": 24,
                     "h": 8
                   },
@@ -2236,7 +2627,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 0,
-                    "y": 123,
+                    "y": 143,
                     "w": 6,
                     "h": 5
                   },
@@ -2264,7 +2655,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 6,
-                    "y": 123,
+                    "y": 143,
                     "w": 6,
                     "h": 5
                   },
@@ -2292,7 +2683,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 12,
-                    "y": 123,
+                    "y": 143,
                     "w": 6,
                     "h": 5
                   },
@@ -2319,7 +2710,7 @@ spec:
                   "type": "bargauge",
                   "gridPos": {
                     "x": 0,
-                    "y": 128,
+                    "y": 148,
                     "w": 12,
                     "h": 8
                   },
@@ -2352,7 +2743,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 12,
-                    "y": 128,
+                    "y": 148,
                     "w": 6,
                     "h": 5
                   },
@@ -2380,7 +2771,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 18,
-                    "y": 128,
+                    "y": 148,
                     "w": 6,
                     "h": 5
                   },
@@ -2408,7 +2799,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 0,
-                    "y": 136,
+                    "y": 156,
                     "w": 6,
                     "h": 5
                   },
@@ -2436,7 +2827,7 @@ spec:
                   "type": "timeseries",
                   "gridPos": {
                     "x": 6,
-                    "y": 136,
+                    "y": 156,
                     "w": 12,
                     "h": 8
                   },
@@ -2470,7 +2861,7 @@ spec:
                   "type": "timeseries",
                   "gridPos": {
                     "x": 0,
-                    "y": 144,
+                    "y": 164,
                     "w": 12,
                     "h": 8
                   },
@@ -2498,7 +2889,7 @@ spec:
                   "type": "bargauge",
                   "gridPos": {
                     "x": 12,
-                    "y": 144,
+                    "y": 164,
                     "w": 12,
                     "h": 9
                   },
@@ -2532,7 +2923,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 0,
-                    "y": 153,
+                    "y": 173,
                     "w": 12,
                     "h": 14
                   },
@@ -2580,7 +2971,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 12,
-                    "y": 153,
+                    "y": 173,
                     "w": 12,
                     "h": 14
                   },
@@ -2628,7 +3019,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 0,
-                    "y": 176,
+                    "y": 196,
                     "w": 12,
                     "h": 9
                   },
@@ -2676,7 +3067,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 0,
-                    "y": 185,
+                    "y": 205,
                     "w": 24,
                     "h": 9
                   },
@@ -2728,7 +3119,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 194,
+                    "y": 214,
                     "w": 6,
                     "h": 5
                   },
@@ -2770,7 +3161,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 6,
-                    "y": 194,
+                    "y": 214,
                     "w": 6,
                     "h": 5
                   },
@@ -2812,7 +3203,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 12,
-                    "y": 194,
+                    "y": 214,
                     "w": 12,
                     "h": 8
                   },
@@ -2842,7 +3233,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 202,
+                    "y": 222,
                     "w": 12,
                     "h": 8
                   },
@@ -2884,7 +3275,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 12,
-                    "y": 202,
+                    "y": 222,
                     "w": 12,
                     "h": 8
                   },
@@ -2926,7 +3317,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 210,
+                    "y": 230,
                     "w": 12,
                     "h": 8
                   },
@@ -2968,7 +3359,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 12,
-                    "y": 210,
+                    "y": 230,
                     "w": 6,
                     "h": 5
                   },
@@ -3010,7 +3401,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 218,
+                    "y": 238,
                     "w": 12,
                     "h": 9
                   },
@@ -3049,7 +3440,7 @@ spec:
                   "collapsed": false,
                   "gridPos": {
                     "x": 0,
-                    "y": 227,
+                    "y": 247,
                     "w": 24,
                     "h": 1
                   },
@@ -3065,7 +3456,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 228,
+                    "y": 248,
                     "w": 6,
                     "h": 5
                   },
@@ -3093,7 +3484,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 6,
-                    "y": 228,
+                    "y": 248,
                     "w": 6,
                     "h": 5
                   },
@@ -3121,7 +3512,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 12,
-                    "y": 228,
+                    "y": 248,
                     "w": 6,
                     "h": 5
                   },
@@ -3149,7 +3540,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 18,
-                    "y": 228,
+                    "y": 248,
                     "w": 6,
                     "h": 5
                   },
@@ -3173,7 +3564,7 @@ spec:
                   "type": "bargauge",
                   "gridPos": {
                     "x": 0,
-                    "y": 233,
+                    "y": 253,
                     "w": 12,
                     "h": 9
                   },
@@ -3209,7 +3600,7 @@ spec:
                   "type": "text",
                   "gridPos": {
                     "x": 12,
-                    "y": 233,
+                    "y": 253,
                     "w": 12,
                     "h": 9
                   },
@@ -3226,7 +3617,7 @@ spec:
                   "collapsed": false,
                   "gridPos": {
                     "x": 0,
-                    "y": 242,
+                    "y": 262,
                     "w": 24,
                     "h": 1
                   },
@@ -3242,13 +3633,13 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 243,
+                    "y": 263,
                     "w": 6,
                     "h": 5
                   },
                   "targets": [
                     {
-                      "expr": "last_over_time(lakehouse_screener_snapshot_timestamp_seconds[36h]) * 1000",
+                      "expr": "last_over_time(lakehouse_screener_snapshot_timestamp_seconds[30d]) * 1000",
                       "refId": "A",
                       "instant": true
                     }
@@ -3258,7 +3649,7 @@ spec:
                       "unit": "dateTimeAsIso"
                     }
                   },
-                  "description": "UTC timestamp of the last successful Gold metrics publish."
+                  "description": "Timestamp of the last successful Gold publication. The freshness indicator keeps the last successful result visible for 30 days."
                 },
                 {
                   "id": 67,
@@ -3270,7 +3661,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 6,
-                    "y": 243,
+                    "y": 263,
                     "w": 6,
                     "h": 5
                   },
@@ -3298,7 +3689,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 12,
-                    "y": 243,
+                    "y": 263,
                     "w": 6,
                     "h": 5
                   },
@@ -3322,7 +3713,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 18,
-                    "y": 243,
+                    "y": 263,
                     "w": 6,
                     "h": 5
                   },
@@ -3350,7 +3741,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 0,
-                    "y": 248,
+                    "y": 268,
                     "w": 6,
                     "h": 5
                   },
@@ -3378,7 +3769,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 6,
-                    "y": 248,
+                    "y": 268,
                     "w": 6,
                     "h": 5
                   },
@@ -3406,7 +3797,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 12,
-                    "y": 248,
+                    "y": 268,
                     "w": 6,
                     "h": 5
                   },
@@ -3436,7 +3827,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 18,
-                    "y": 248,
+                    "y": 268,
                     "w": 6,
                     "h": 5
                   },
@@ -3446,7 +3837,7 @@ spec:
                   },
                   "targets": [
                     {
-                      "expr": "time() - last_over_time(lakehouse_screener_snapshot_timestamp_seconds[36h])",
+                      "expr": "time() - last_over_time(lakehouse_screener_snapshot_timestamp_seconds[30d])",
                       "refId": "A",
                       "instant": true
                     }
@@ -3473,7 +3864,7 @@ spec:
                       }
                     }
                   },
-                  "description": "Daily Gold refresh runs around 04:00 UTC. Warning after 26 hours; no data after 36 hours."
+                  "description": "Timestamp of the last successful Gold publication. The freshness indicator keeps the last successful result visible for 30 days."
                 },
                 {
                   "id": 9,
@@ -3481,7 +3872,7 @@ spec:
                   "type": "timeseries",
                   "gridPos": {
                     "x": 0,
-                    "y": 253,
+                    "y": 273,
                     "w": 12,
                     "h": 8
                   },
@@ -3514,7 +3905,7 @@ spec:
                   "type": "timeseries",
                   "gridPos": {
                     "x": 12,
-                    "y": 253,
+                    "y": 273,
                     "w": 12,
                     "h": 8
                   },
@@ -3543,7 +3934,7 @@ spec:
                   "type": "bargauge",
                   "gridPos": {
                     "x": 0,
-                    "y": 261,
+                    "y": 281,
                     "w": 12,
                     "h": 8
                   },
@@ -3577,7 +3968,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 12,
-                    "y": 261,
+                    "y": 281,
                     "w": 6,
                     "h": 5
                   },
@@ -3618,7 +4009,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 18,
-                    "y": 261,
+                    "y": 281,
                     "w": 6,
                     "h": 5
                   },
@@ -3646,7 +4037,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 0,
-                    "y": 269,
+                    "y": 289,
                     "w": 6,
                     "h": 5
                   },
@@ -3674,7 +4065,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 6,
-                    "y": 269,
+                    "y": 289,
                     "w": 6,
                     "h": 5
                   },
@@ -3702,7 +4093,7 @@ spec:
                   "type": "stat",
                   "gridPos": {
                     "x": 12,
-                    "y": 269,
+                    "y": 289,
                     "w": 6,
                     "h": 5
                   },
@@ -3734,7 +4125,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 18,
-                    "y": 269,
+                    "y": 289,
                     "w": 6,
                     "h": 5
                   },
@@ -3776,7 +4167,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 274,
+                    "y": 294,
                     "w": 6,
                     "h": 5
                   },
@@ -3818,7 +4209,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 6,
-                    "y": 274,
+                    "y": 294,
                     "w": 12,
                     "h": 8
                   },
@@ -3848,7 +4239,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 18,
-                    "y": 274,
+                    "y": 294,
                     "w": 6,
                     "h": 5
                   },
@@ -3903,7 +4294,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 282,
+                    "y": 302,
                     "w": 6,
                     "h": 5
                   },
@@ -3945,7 +4336,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 6,
-                    "y": 282,
+                    "y": 302,
                     "w": 12,
                     "h": 9
                   },
@@ -3998,7 +4389,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 0,
-                    "y": 167,
+                    "y": 187,
                     "w": 12,
                     "h": 9
                   },
@@ -4046,7 +4437,7 @@ spec:
                   "type": "barchart",
                   "gridPos": {
                     "x": 12,
-                    "y": 167,
+                    "y": 187,
                     "w": 12,
                     "h": 9
                   },
@@ -4095,7 +4486,7 @@ spec:
                   "collapsed": false,
                   "gridPos": {
                     "x": 0,
-                    "y": 291,
+                    "y": 311,
                     "w": 24,
                     "h": 1
                   },
@@ -4112,7 +4503,7 @@ spec:
                   "timeFrom": "20y",
                   "gridPos": {
                     "x": 0,
-                    "y": 292,
+                    "y": 312,
                     "w": 24,
                     "h": 10
                   },
@@ -4170,7 +4561,7 @@ spec:
                   },
                   "gridPos": {
                     "x": 0,
-                    "y": 302,
+                    "y": 322,
                     "w": 17,
                     "h": 14
                   },
@@ -4271,7 +4662,7 @@ spec:
                   "type": "text",
                   "gridPos": {
                     "x": 17,
-                    "y": 302,
+                    "y": 322,
                     "w": 7,
                     "h": 14
                   },
