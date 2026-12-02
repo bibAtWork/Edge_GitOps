@@ -79,9 +79,13 @@ rendered from the same encrypted source, so they cannot drift.
 `RecoveryOffsiteStale`, and `LonghornDiskNotReady` also go to Telegram and
 the same authenticated webhook. The independent infrastructure gate accepts
 only those four names, captures a bounded status packet from the affected
-namespace, and enqueues an `infra_crew` run. Its ServiceAccount has read-only
-access only to canary Jobs/Pods, backup Workflows, and Longhorn Nodes. It
-cannot read Secrets or logs. The workflow uses separate infrastructure
+namespace, and enqueues an `infra_crew` run. Its infrastructure RBAC permits
+read-only access to canary Jobs/Pods, backup Workflows, one ConfigMap of
+normalized recovery error codes, and Longhorn Nodes. Recovery investigations
+include the alert's original age and threshold, matching failed workflow steps,
+and VictoriaMetrics samples from the failure window. Alerts backed by the same
+confirmed dependency failure in the same 15-minute window share an incident.
+The ConfigMap contains no raw archived logs. The workflow uses separate infrastructure
 triage/RCA profiles and records outcomes through CAO's native learning API.
 No agent can mutate production; a proposed change still needs operator review.
 The infrastructure gate and screener gate share a single-run controller, so

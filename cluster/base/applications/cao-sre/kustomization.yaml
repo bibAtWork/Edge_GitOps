@@ -23,6 +23,7 @@ configMapGenerator:
       - gate.py=runtime/gate.py
       - infra_gate.py=runtime/infra_gate.py
       - infra_context.py=runtime/infra_context.py
+      - recovery_evidence.py=runtime/recovery_evidence.py
       - alert_webhook.py=runtime/alert_webhook.py
       - native_learning.py=runtime/native_learning.py
       - recovery.py=runtime/recovery.py

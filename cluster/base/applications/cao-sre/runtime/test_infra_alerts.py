@@ -57,7 +57,7 @@ class InfraAlertTests(unittest.TestCase):
                                "spec": {"secret": "must-not-copy"},
                                "status": {"phase": "Failed", "message": "must-not-copy"}}]}
         with patch("infra_context.kube_get", side_effect=get):
-            packet = collect(alert)
+            packet = collect(alert, archive={})
         self.assertNotIn("must-not-copy", json.dumps(packet))
         self.assertEqual(packet["resources"]["workflows"][0]["status"]["phase"], "Failed")
         packet["incident_id"] = "infra-20261114T200000Z-12345678"

@@ -626,6 +626,36 @@ spec:
               kubectl patch configmap "logs-$WF" -n backup-system --type merge \
                 -p '{"metadata":{"ownerReferences":[{"apiVersion":"argoproj.io/v1alpha1","kind":"Workflow","name":"'"$WF"'","uid":"'"$WF_UID"'"}]}}' > /dev/null
               echo "kept the logs of $(wc -l < /tmp/failed | tr -d ' ') failed pod(s) in configmap logs-$WF"
+              # Project only fixed diagnostic codes from the archive, never log text.
+              # Use daily slots so a later run cannot erase yesterday's evidence.
+              APP="${WF#recovery-point-}"
+              EPOCH="${APP##*-}"
+              APP="${APP%-*}"
+              case "$APP" in
+                immich|paperless|keycloak|seaweedfs|real-estate-screener|lakehouse)
+                  case "$EPOCH" in
+                    ''|*[!0-9]*) ;;
+                    *)
+                      EVIDENCE="$WF"
+                      while read -r P; do
+                        case "$P" in ''|*[!a-z0-9-]*) continue ;; esac
+                        LOG="/tmp/logs/$P.log"
+                        if grep -Eqi 'failed calling webhook.*kyverno.*(no route to host|connection refused)' "$LOG"; then
+                          EVIDENCE="$EVIDENCE $P=kyverno_admission_unreachable"
+                        elif grep -Eqi 'failed calling webhook.*\.cnpg\.io.*(no route to host|connection refused)' "$LOG"; then
+                          EVIDENCE="$EVIDENCE $P=cnpg_admission_unreachable"
+                        elif grep -Fqi 'etcdserver: request timed out' "$LOG"; then
+                          EVIDENCE="$EVIDENCE $P=etcd_request_timeout"
+                        fi
+                      done < /tmp/failed
+                      if [ "$EVIDENCE" != "$WF" ]; then
+                        SLOT="$APP-$((EPOCH / 86400 % 8))"
+                        kubectl patch configmap cao-recovery-evidence -n backup-system --type merge \
+                          -p '{"data":{"'"$SLOT"'":"'"$EVIDENCE"'"}}' >/dev/null ||
+                          echo "Could not publish recovery diagnostic codes"
+                      fi ;;
+                  esac ;;
+              esac
               xargs -r kubectl delete pod -n backup-system --wait=true --timeout=120s < /tmp/failed
             fi
 

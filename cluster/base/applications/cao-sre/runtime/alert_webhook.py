@@ -4,8 +4,10 @@
 import hmac
 import json
 import logging
+import math
 import os
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -19,6 +21,18 @@ ALLOWED = SCREENER | INFRA
 MAX_BYTES = 64 * 1024
 MAX_AGE = 8 * 60 * 60  # The contact point repeats firing notifications every six hours.
 LOGGER = logging.getLogger(__name__)
+
+
+def alert_start(alert, timestamp):
+    value = alert.get("startsAt")
+    try:
+        started = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        seconds = int(started.timestamp())
+        if started.tzinfo is not None and 0 < seconds <= timestamp + 60:
+            return seconds
+    except (AttributeError, ValueError, OverflowError, OSError):
+        pass
+    return None
 
 
 def active_alerts(state, timestamp):
@@ -60,8 +74,23 @@ def apply_notification(state, payload, timestamp):
             # No target identity means the crew cannot establish what is stale.
             continue
         key = name if name in SCREENER else f"{name}:{fingerprint}"
+        previous = current.get(key, {})
+        started = alert_start(alert, timestamp)
+        if (started is not None and previous.get("starts_at") is not None
+                and started < previous["starts_at"]):
+            continue
         if alert.get("status") == "firing":
+            same_episode = (previous.get("fingerprint") == fingerprint and
+                            (started is None or started == previous.get("starts_at")))
+            values = alert.get("values")
+            value = values.get("A") if isinstance(values, dict) else None
+            observed = previous.get("first_value") if same_episode else None
+            if observed is None and type(value) in (float, int) and 0 <= value <= 1e9 and math.isfinite(value):
+                observed = value
             current[key] = {"fingerprint": fingerprint, "updated_at": timestamp,
+                            "first_seen_at": previous.get("first_seen_at", timestamp) if same_episode else timestamp,
+                            "starts_at": started or (previous.get("starts_at") if same_episode else None),
+                            "first_value": observed,
                             "alertname": name, "application": application,
                             "dataset": dataset}
         elif alert.get("status") == "resolved":
