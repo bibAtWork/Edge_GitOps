@@ -18,6 +18,12 @@ Separate observed facts,
 inferences, and unresolved questions. Do not read Secrets, pod logs, or
 unrelated namespaces; do not change production or open a PR.
 
+The original packet may contain multiple affected recovery alerts. Cite the
+trigger age and threshold, failed workflow step, and typed error before naming
+the blocking dependency. Nearby etcd latency and controller restart samples
+can support a shared degradation hypothesis. They cannot establish its cause.
+When no reproducible GitOps defect is identified, leave `pr_candidate` false.
+
 Write `/home/cao/reports/<incident-id>-rca.md` and
 `/home/cao/handoffs/<incident-id>-rca.json` with the version 1 handoff fields,
 `stage: rca`, `root_cause_confirmed`, `scope: cluster`, and `pr_candidate`.

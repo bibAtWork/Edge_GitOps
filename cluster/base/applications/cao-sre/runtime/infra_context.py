@@ -8,6 +8,7 @@ import urllib.parse
 from pathlib import Path
 
 from alert_webhook import INFRA
+from recovery_evidence import RULES, archive_data, latest_workflow, match_failure, workflow_status
 from screener_context import kube_get, now, stamp
 
 INCIDENTS = Path(os.environ.get("CAO_INCIDENT_DIR", "/home/cao/incidents"))
@@ -52,13 +53,15 @@ def slim_status(kind, status):
                                             "startedAt", "finishedAt") if key in status}
 
 
-def collect(alert):
+def collect(alert, archive=None):
     name = alert.get("alertname")
     if name not in INFRA:
         raise ValueError("Unsupported infrastructure alert")
     namespace, _ = TARGETS[name]
     queries = queries_for(alert)
     receipts, resources = [], {}
+    if name in RULES and archive is None:
+        archive = archive_data(receipts)
     for path, kind in queries:
         items = kube_get(path, receipts=receipts, max_bytes=4_000_000).get("items", [])
         # Never copy specs, annotations, log bodies, or Secret values into an
@@ -67,11 +70,19 @@ def collect(alert):
                             "created": item.get("metadata", {}).get("creationTimestamp"),
                             "status": slim_status(kind, item.get("status", {}))}
                            for item in items[:30]]
+        if kind == "workflows":
+            for item, projected in zip(items, resources[kind]):
+                projected["status"]["failed_steps"] = workflow_status(item, archive)
+    target = {key: alert.get(key) for key in ("starts_at", "first_seen_at",
+                                             "updated_at", "first_value")}
+    target.update({key: alert.get(key, "") for key in
+                   ("alertname", "application", "dataset", "fingerprint")})
+    started = target["starts_at"] or target["first_seen_at"] or target["updated_at"]
+    workflow = latest_workflow(resources.get("workflows", []), started) if started else None
+    failure = match_failure(workflow, started, target["dataset"])
     return {"schema_version": 1, "namespace": namespace,
-            "observed_at": stamp(now()), "alert": {
-                "alertname": name, "application": alert.get("application", ""),
-                "dataset": alert.get("dataset", ""),
-                "fingerprint": alert.get("fingerprint", "")},
+            "observed_at": stamp(now()), "alert": target,
+            "recovery_workflow": workflow, "recovery_failure": failure,
             "resources": resources, "tool_receipts": receipts}
 
 

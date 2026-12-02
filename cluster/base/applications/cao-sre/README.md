@@ -79,9 +79,13 @@ rendered from the same encrypted source, so they cannot drift.
 `RecoveryOffsiteStale`, and `LonghornDiskNotReady` also go to Telegram and
 the same authenticated webhook. The independent infrastructure gate accepts
 only those four names, captures a bounded status packet from the affected
-namespace, and enqueues an `infra_crew` run. Its ServiceAccount has read-only
-access only to canary Jobs/Pods, backup Workflows, and Longhorn Nodes. It
-cannot read Secrets or logs. The workflow uses separate infrastructure
+namespace, and enqueues an `infra_crew` run. Its infrastructure RBAC permits
+read-only access to canary Jobs/Pods, backup Workflows, one ConfigMap of
+normalized recovery error codes, and Longhorn Nodes. Recovery investigations
+include the alert's original age and threshold, matching failed workflow steps,
+and VictoriaMetrics samples from the failure window. Alerts backed by the same
+confirmed dependency failure in the same 15-minute window share an incident.
+The ConfigMap contains no raw archived logs. The workflow uses separate infrastructure
 triage/RCA profiles and records outcomes through CAO's native learning API.
 No agent can mutate production; a proposed change still needs operator review.
 The infrastructure gate and screener gate share a single-run controller, so
@@ -92,6 +96,10 @@ search or at least two exact plot-extraction mismatches among 20 labeled recent
 ImmoScout details. These are aggregate counts, not listing contents. Grafana
 sends one warning after 30 more minutes; CAO keeps its two-sample gate and
 episode deduplication to avoid duplicate investigations.
+The rental importer investigation keys a known Landkreis Esslingen parser
+assertion by edition, PDF hash and parser revision. The packet carries the
+failed assertion and page evidence so it can be reproduced without retaining
+the PDF in Git or opening a new case every month.
 
 The incident packet and handoff format use `schema_version: 1`. The RCA profile
 validates the triage handoff before use. The PR member consumes an RCA
@@ -119,6 +127,11 @@ packets older than two hours; the gate creates a new incident if the symptom
 persists. An old waiting run becomes `needs_review` instead of replaying.
 The controller requires a packet no older than 15 minutes for an initial run;
 the workflow permits its journal to replay later without changing the evidence.
+If triage or RCA ends with a missing or invalid artifact, the workflow gives
+that stage one repair turn while the evidence is at most 30 minutes old and
+the 20-minute run budget permits it. The controller checks both reports and
+recorded handoff validations before completing the crew run. An unrepaired
+failure records the stage and reason in the queue.
 
 CAO's native self-learning is enabled for this repeated workflow. Once the RCA
 handoff validates, the workflow writes one redacted, replay-safe outcome to

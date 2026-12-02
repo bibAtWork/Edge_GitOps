@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cao-recovery-evidence
+  namespace: backup-system
+# The recovery exit handler adds fixed diagnostic codes for up to eight
+# scheduled runs per application. The underlying log archives stay private.

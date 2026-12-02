@@ -22,6 +22,7 @@ CA = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 HEALTH = "http://screener-web.real-estate-screener.svc:3000/health/checks"
 INGESTION = "http://screener-web.real-estate-screener.svc:3000/health/ingestion"
 INCIDENTS = Path(os.environ.get("CAO_INCIDENT_DIR", "/home/cao/incidents"))
+RENTAL_PDF_JOB = "screener-rental-pdf-import"
 
 
 def now():
@@ -165,7 +166,8 @@ def slim_cnpg(item):
 def error_logs(pods, receipts=None):
     web = sorted((p for p in pods if p["name"] and p["name"].startswith("screener-web-")),
                  key=lambda p: p.get("created") or "", reverse=True)
-    troubled = sorted((p for p in pods if p["phase"] == "Failed" or p["restarts"] > 0),
+    troubled = sorted((p for p in pods if not (p["owner_job"] or "").startswith(RENTAL_PDF_JOB + "-")
+                       and (p["phase"] == "Failed" or p["restarts"] > 0)),
                      key=lambda p: p.get("created") or "", reverse=True)
     selected = web[:1] + [p for p in troubled if p not in web[:1]]
     result = []
@@ -182,12 +184,67 @@ def error_logs(pods, receipts=None):
     return result
 
 
+def rental_pdf_evidence(lines):
+    """Accept only the known parser assertion and typed reproduction metadata."""
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if (not isinstance(entry, dict) or entry.get("event") != "rental_pdf_assertion_failed"
+                or entry.get("status") != "failed" or entry.get("source_key") != "lkes"
+                or entry.get("failed_assertion") != "cover_title_and_validity"):
+            continue
+        digest, version, edition = (entry.get(k) for k in ("pdf_sha256", "parser_version", "year"))
+        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not isinstance(version, str) or not re.fullmatch(r"lkes-cover-v[0-9]{1,6}", version)
+                or type(edition) is not int or not 2000 <= edition <= 2099):
+            continue
+        checks = ("cover_text_empty", "cover_has_title", "cover_has_validity")
+        if not all(type(entry.get(check)) is bool for check in checks):
+            continue
+        page = entry.get("later_validity_page")
+        year = entry.get("later_validity_year")
+        if page is not None and (type(page) is not int or not 2 <= page <= 8):
+            continue
+        if year is not None and (type(year) is not int or not 2000 <= year <= 2099):
+            continue
+        return {
+            "source": "Landkreis Esslingen", "edition": edition, "pdf_sha256": digest,
+            "parser_version": version, "failed_assertion": "cover_title_and_validity",
+            **{check: entry[check] for check in checks},
+            "later_validity_page": page, "later_validity_year": year,
+            "confirmed_failure": "blank_cover_validity_on_later_page" if (
+                entry["cover_text_empty"] and not entry["cover_has_title"]
+                and not entry["cover_has_validity"] and page and year == edition) else None,
+        }
+    return None
+
+
+def collect_rental_pdf_evidence(jobs, pods, receipts):
+    job = max((j for j in jobs if j["cronjob"] == RENTAL_PDF_JOB),
+              key=lambda j: j["created"] or "", default=None)
+    if not job or not job["failed"] or job["succeeded"] or job["active"]:
+        return None
+    pod = max((p for p in pods if p["owner_job"] == job["name"] and p["phase"] == "Failed"),
+              key=lambda p: p["created"] or "", default=None)
+    if not pod:
+        return None
+    name = urllib.parse.quote(pod["name"], safe="")
+    path = f"/api/v1/namespaces/{NAMESPACE}/pods/{name}/log?tailLines=60&limitBytes=16000"
+    try:
+        evidence = rental_pdf_evidence(kube_get(path, raw=True, receipts=receipts).splitlines())
+    except (OSError, ValueError):
+        return None
+    return dict(evidence, job=job["name"], started_at=job["started"]) if evidence else None
+
+
 def collect():
     receipts = []
     deployments = resources("apps/v1", "deployments", receipts)
     replicasets = resources("apps/v1", "replicasets", receipts)
     pods_raw = resources("", "pods", receipts)
-    jobs = resources("batch/v1", "jobs", receipts)
+    jobs = [slim_job(j) for j in resources("batch/v1", "jobs", receipts)]
     cronjobs = resources("batch/v1", "cronjobs", receipts)
     events = resources("", "events", receipts)
     cnpg = resources("postgresql.cnpg.io/v1", "clusters", receipts)
@@ -203,7 +260,7 @@ def collect():
                          "images": [c.get("image") for c in r.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])]}
                         for r in replicasets][-15:],
         "pods": sorted(pods, key=lambda p: p.get("created") or "")[-80:],
-        "jobs": sorted((slim_job(j) for j in jobs), key=lambda j: j.get("created") or "")[-80:],
+        "jobs": sorted(jobs, key=lambda j: j.get("created") or "")[-80:],
         "cronjobs": [{"name": c.get("metadata", {}).get("name"),
                       "schedule": c.get("spec", {}).get("schedule"),
                       "last_schedule": c.get("status", {}).get("lastScheduleTime"),
@@ -215,6 +272,7 @@ def collect():
                     "message": redact(e.get("message", "")[:500])}
                    for e in sorted(events, key=lambda x: x.get("lastTimestamp") or x.get("eventTime") or "")[-25:]],
         "logs": error_logs(pods, receipts),
+        "rental_pdf_failure": collect_rental_pdf_evidence(jobs, pods, receipts),
         "tool_receipts": receipts,
     }
 
@@ -256,7 +314,14 @@ def detect_signals(snapshot, reference=None):
                          key=lambda j: j.get("created") or "")
         if (related and related[-1].get("failed", 0) > 0
                 and not related[-1].get("succeeded", 0) and not related[-1].get("active", 0)):
-            signals.append({"key": f"cronjob-failed:{name}", "detail": f"Latest {name} Job {related[-1]['name']} failed"})
+            signal = {"key": f"cronjob-failed:{name}", "detail": f"Latest {name} Job {related[-1]['name']} failed"}
+            evidence = snapshot.get("rental_pdf_failure")
+            if name == RENTAL_PDF_JOB and evidence and evidence["job"] == related[-1]["name"]:
+                identity = ":".join(str(evidence[k]) for k in ("source", "edition", "pdf_sha256",
+                                                               "parser_version", "failed_assertion"))
+                signal.update({"key": f"rental-pdf:{identity}", "edition": evidence["edition"],
+                               "failure": evidence["confirmed_failure"]})
+            signals.append(signal)
         if name == "screener-collector":
             last = parse_time(cron.get("last_success"))
             if last and (reference - last).total_seconds() > 75 * 60:
@@ -321,12 +386,15 @@ def validate_packet(path, incident_id=None, max_age_seconds=None):
 def validate_handoff(path):
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     required = ("schema_version", "incident_id", "stage", "status", "summary", "hypotheses", "recommended_checks", "report_path")
-    if document.get("schema_version") != 1 or any(k not in document for k in required):
+    if not isinstance(document, dict) or document.get("schema_version") != 1 or any(k not in document for k in required):
         raise ValueError("Handoff is missing required version 1 fields")
     if document["stage"] not in ("triage", "rca") or not isinstance(document["hypotheses"], list):
         raise ValueError("Handoff stage or hypotheses are invalid")
     if not isinstance(document["recommended_checks"], list):
         raise ValueError("Recommended checks must be an array")
+    if not all(isinstance(document[k], str) and document[k].strip()
+               for k in ("incident_id", "status", "summary", "report_path")):
+        raise ValueError("Handoff identifiers, status, summary and report path must be nonempty strings")
     return document
 
 

@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from crew_handoff import HandoffError, RUN_DEADLINE, checked_handoff, outcome
 from screener_context import validate_packet as validate_screener_packet
 from infra_context import validate_packet as validate_infra_packet
 
@@ -24,7 +25,6 @@ WORKFLOWS = {
 MAX_ATTEMPTS = 3
 TRANSIENT_DELAY = 5 * 60
 QUOTA_DELAY = 5 * 60 * 60
-RUN_DEADLINE = 20 * 60
 MAX_RETRY_PACKET_AGE = 2 * 60 * 60
 INCIDENT_PATTERN = re.compile(r"(screener|infra)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\Z")
 
@@ -49,6 +49,7 @@ def enqueue(incident_id, packet_path):
         return path
     save(path, {"incident_id": incident_id, "packet_path": str(packet_path),
                 "state": "queued", "attempts": 0, "run_id": None,
+                "require_handoff_validation": True,
                 "next_retry_at": 0, "created_at": int(time.time())})
     return path
 
@@ -147,11 +148,25 @@ def cancel_expired(record, current):
     if result.returncode:
         latest = run_status(record["run_id"])
         if latest and latest.get("state") == "completed":
-            record.update({"state": "completed", "completed_at": current})
+            complete(record, current)
         else:
             record["reason"] = "cancel_failed"
     else:
         record.update({"state": "needs_review", "reason": "runtime_limit"})
+
+
+def complete(record, current):
+    if record.get("require_handoff_validation"):
+        incident_id = record["incident_id"]
+        for stage in ("triage", "rca"):
+            try:
+                checked_handoff(incident_id, stage)
+                if outcome(incident_id, stage).get("status") != "validated":
+                    raise HandoffError("validation_record_missing")
+            except HandoffError as exc:
+                record.update({"state": "needs_review", "reason": f"{stage}:{exc}"})
+                return
+    record.update({"state": "completed", "completed_at": current})
 
 
 def reconcile(record):
@@ -181,11 +196,16 @@ def reconcile(record):
         return
     state = status.get("state")
     if state == "completed":
-        record["state"] = "completed"
-        record["completed_at"] = current
+        complete(record, current)
     elif state == "cancelled":
         record.update({"state": "needs_review", "reason": "cancelled"})
     elif state == "failed":
+        if record.get("require_handoff_validation"):
+            for stage in ("triage", "rca"):
+                artifact = outcome(record["incident_id"], stage)
+                if artifact.get("status") == "failed":
+                    record.update({"state": "needs_review", "reason": f"{stage}:{artifact['reason']}"})
+                    return
         kind = failure_kind(status, incident_terminal_text(record))
         if current - first_started >= RUN_DEADLINE:
             record.update({"state": "needs_review", "reason": "runtime_limit"})

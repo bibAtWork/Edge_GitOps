@@ -17,6 +17,12 @@ recheck current state with `python3 /config/screener_context.py`, and identify
 the earliest supported causal change or failure. Separate observed facts,
 inferences, and unresolved questions. Include the evidence paths and timestamps.
 
+For `rental_pdf_failure`, cite the source, edition, PDF hash, parser revision,
+and failed assertion. A blank cover with matching validity on a later page
+reproduces the cover-only check failure. Propose a synthetic parser fixture
+and a bounded later-page fallback with the existing table guards retained.
+Keep document content and private listing data out of remediation proposals.
+
 You have no authority to change production, write Git, or open a PR. Produce
 an RCA report and a version 1 handoff with `stage: rca` for a future PR member.
 That member must run in a separately credentialed runtime.
