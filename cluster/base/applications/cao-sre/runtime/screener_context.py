@@ -386,12 +386,15 @@ def validate_packet(path, incident_id=None, max_age_seconds=None):
 def validate_handoff(path):
     document = json.loads(Path(path).read_text(encoding="utf-8"))
     required = ("schema_version", "incident_id", "stage", "status", "summary", "hypotheses", "recommended_checks", "report_path")
-    if document.get("schema_version") != 1 or any(k not in document for k in required):
+    if not isinstance(document, dict) or document.get("schema_version") != 1 or any(k not in document for k in required):
         raise ValueError("Handoff is missing required version 1 fields")
     if document["stage"] not in ("triage", "rca") or not isinstance(document["hypotheses"], list):
         raise ValueError("Handoff stage or hypotheses are invalid")
     if not isinstance(document["recommended_checks"], list):
         raise ValueError("Recommended checks must be an array")
+    if not all(isinstance(document[k], str) and document[k].strip()
+               for k in ("incident_id", "status", "summary", "report_path")):
+        raise ValueError("Handoff identifiers, status, summary and report path must be nonempty strings")
     return document
 
 

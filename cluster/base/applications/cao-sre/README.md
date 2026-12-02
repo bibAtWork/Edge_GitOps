@@ -127,6 +127,11 @@ packets older than two hours; the gate creates a new incident if the symptom
 persists. An old waiting run becomes `needs_review` instead of replaying.
 The controller requires a packet no older than 15 minutes for an initial run;
 the workflow permits its journal to replay later without changing the evidence.
+If triage or RCA ends with a missing or invalid artifact, the workflow gives
+that stage one repair turn while the evidence is at most 30 minutes old and
+the 20-minute run budget permits it. The controller checks both reports and
+recorded handoff validations before completing the crew run. An unrepaired
+failure records the stage and reason in the queue.
 
 CAO's native self-learning is enabled for this repeated workflow. Once the RCA
 handoff validates, the workflow writes one redacted, replay-safe outcome to

@@ -30,6 +30,7 @@ configMapGenerator:
       - metrics.py=runtime/metrics.py
       - terminal_log_retention.py=runtime/terminal_log_retention.py
       - crew_controller.py=runtime/crew_controller.py
+      - crew_handoff.py=runtime/crew_handoff.py
       - screener_crew.py=runtime/screener_crew.py
       - infra_crew.py=runtime/infra_crew.py
       - screener_context.py=runtime/screener_context.py
