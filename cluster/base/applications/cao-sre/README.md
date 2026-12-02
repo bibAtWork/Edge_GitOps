@@ -96,6 +96,10 @@ search or at least two exact plot-extraction mismatches among 20 labeled recent
 ImmoScout details. These are aggregate counts, not listing contents. Grafana
 sends one warning after 30 more minutes; CAO keeps its two-sample gate and
 episode deduplication to avoid duplicate investigations.
+The rental importer investigation keys a known Landkreis Esslingen parser
+assertion by edition, PDF hash and parser revision. The packet carries the
+failed assertion and page evidence so it can be reproduced without retaining
+the PDF in Git or opening a new case every month.
 
 The incident packet and handoff format use `schema_version: 1`. The RCA profile
 validates the triage handoff before use. The PR member consumes an RCA

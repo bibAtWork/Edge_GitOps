@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from screener_context import collect, detect_signals, write_packet
-from crew_controller import enqueue
+from crew_controller import QUEUE, enqueue
 from recovery import complete_observation, observe, verified_prior_causes
 from alert_webhook import active_alerts, read_state
 
@@ -66,6 +66,15 @@ def with_alerts(signals, firing):
     return signals
 
 
+def incident_for(signal, timestamp):
+    digest = hashlib.sha256(signal["key"].encode()).hexdigest()[:8]
+    # The same PDF and parser assertion can fail again next month. Preserve
+    # its identity even after a successful run clears the gate's episode.
+    anchor = (f"{signal['edition']}0101T000000Z" if "edition" in signal
+              else time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(timestamp)))
+    return f"screener-{anchor}-{digest}"
+
+
 def main():
     timestamp = int(time.time())
     try:
@@ -83,11 +92,11 @@ def main():
         state = json.loads(STATE.read_text()) if STATE.exists() else {}
         selected, state = decision(signals, state, timestamp)
         if selected:
-            digest = hashlib.sha256(selected["key"].encode()).hexdigest()[:8]
-            incident_id = f"screener-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(timestamp))}-{digest}"
-            path = write_packet(snapshot, incident_id, selected,
-                                prior=verified_prior_causes(selected["key"]))
-            enqueue(incident_id, path)
+            incident_id = incident_for(selected, timestamp)
+            if not (QUEUE / f"{incident_id}.json").exists():
+                path = write_packet(snapshot, incident_id, selected,
+                                    prior=verified_prior_causes(selected["key"]))
+                enqueue(incident_id, path)
         save_state(state)
         status["last_success"] = timestamp
         result = {"execute": False, "output": {}}
