@@ -33,6 +33,16 @@ def checked_handoff(incident_id, stage, root=None):
         raise HandoffError("invalid_handoff") from exc
     if handoff["incident_id"] != incident_id or handoff["stage"] != stage:
         raise HandoffError("handoff_identity_mismatch")
+    if stage == "rca":
+        scope = "cluster" if incident_id.startswith("infra-") else "application"
+        if (handoff.get("scope") != scope or type(handoff.get("root_cause_confirmed")) is not bool
+                or type(handoff.get("pr_candidate")) is not bool):
+            raise HandoffError("invalid_rca_fields")
+        if handoff["pr_candidate"]:
+            change = handoff.get("proposed_change")
+            if (not handoff["root_cause_confirmed"] or not isinstance(change, str)
+                    or len(change.strip()) < 20):
+                raise HandoffError("invalid_rca_proposal")
     if handoff["report_path"] != str(report):
         raise HandoffError("report_path_mismatch")
     if not report.is_file() or report.stat().st_size == 0:
@@ -82,7 +92,10 @@ def run_stage(step, profile, prompt, incident_id, stage, packet_path, validate_p
     except HandoffError as exc:
         try:
             validate_packet(packet_path, incident_id, max_age_seconds=MAX_EVIDENCE_AGE)
-        except (OSError, ValueError, TypeError, KeyError) as stale:
+        except OSError as missing:
+            record(incident_id, stage, "failed", "evidence_unavailable_before_repair", root)
+            raise HandoffError("evidence_unavailable_before_repair") from missing
+        except (ValueError, TypeError, KeyError) as stale:
             record(incident_id, stage, "failed", "evidence_expired_before_repair", root)
             raise HandoffError("evidence_expired_before_repair") from stale
         remaining = min(REPAIR_TIMEOUT, int(deadline - time.monotonic()))

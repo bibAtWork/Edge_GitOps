@@ -180,6 +180,20 @@ class IncidentReplayTests(unittest.TestCase):
                 self.assertEqual(fail.call_count, 2)
                 self.assertEqual(crew_handoff.outcome(incident, "rca")["status"], "failed")
 
+    def test_incomplete_rca_fields_cannot_complete_crew(self):
+        incident = "infra-20261201T010000Z-00000000"
+        with tempfile.TemporaryDirectory() as temporary, patch("crew_handoff.ROOT", Path(temporary)):
+            write_artifacts(Path(temporary), incident, "triage")
+            crew_handoff.record(incident, "triage", "validated")
+            write_artifacts(Path(temporary), incident, "rca")
+            handoff_path, _ = crew_handoff.paths(incident, "rca")
+            document = json.loads(handoff_path.read_text(encoding="utf-8"))
+            document["pr_candidate"] = None
+            handoff_path.write_text(json.dumps(document), encoding="utf-8")
+            record = {"incident_id": incident, "state": "running", "require_handoff_validation": True}
+            crew_controller.complete(record, OBSERVED)
+            self.assertEqual(record["reason"], "rca:invalid_rca_fields")
+
     def test_expired_evidence_skips_repair(self):
         with tempfile.TemporaryDirectory() as temporary:
             step = Mock()
