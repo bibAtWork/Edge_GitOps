@@ -105,6 +105,32 @@ class PilotTest(unittest.TestCase):
 
 
 class PolicyTest(unittest.TestCase):
+    @patch.object(worker, "workload_preflight", return_value="dagster")
+    @patch.object(worker, "approval", return_value=False)
+    def test_explicit_workload_approval_remains_bound_to_the_diff_and_security_scan(self, approval, preflight):
+        pr = renovate_pr() | {"number": 1365}
+        github = Mock()
+        github.pages.return_value = [{"filename": "other.yaml", "status": "modified", "patch": "-a\n+b"}]
+        self.assertEqual(worker.classify(github, pr, BASE), ("human review (approved patch changed)", None))
+        preflight.assert_not_called()
+        with patch.object(worker.approved_rollout, "approved_patch", return_value="dagster"):
+            self.assertEqual(worker.classify(github, pr, BASE),
+                             ("awaiting current CI and workload security attestation", None))
+        approval.assert_called_once_with(github, 1365, HEAD, BASE, reviewed_workload=True)
+
+    def test_rollout_checks_the_expected_init_image_and_all_ready_replicas(self):
+        rollout = worker.approved_rollout
+        image = rollout.DAGSTER_NEW
+        deployment = {"metadata": {"generation": 2}, "spec": {"replicas": 1, "template": {"spec": {
+            "containers": [{"name": "web", "image": image}, {"name": "daemon", "image": image}],
+            "initContainers": [{"name": "prepare-home", "image": image}],
+        }}}, "status": {"observedGeneration": 2, "replicas": 1, "updatedReplicas": 1,
+                         "readyReplicas": 1, "availableReplicas": 1}}
+        names = ("prepare-home", "web", "daemon")
+        self.assertTrue(rollout.workload_ready(deployment, "deployments", names, image))
+        deployment["spec"]["template"]["spec"]["initContainers"][0]["image"] = rollout.DAGSTER_OLD
+        self.assertFalse(rollout.workload_ready(deployment, "deployments", names, image))
+
     def test_isolated_preflight_requires_the_exact_run_and_successful_test_step(self):
         github = Mock()
         run = {

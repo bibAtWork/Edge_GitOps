@@ -123,6 +123,12 @@ Keycloak CLI imports the same test realm twice. The preflight provides
 review evidence. Production rollout approval and the major-version hold
 remain separate.
 
+The operator approved the exact version-only patches in #1365 and #1401.
+The maintainer checks their patch fingerprints and requires a current
+workload preflight, non-regressing Trivy scan, successful CI and a healthy
+cluster baseline. It verifies Flux and the named workloads at the merge
+revision. A failed verification records a rollout regression for review.
+
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
 2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies

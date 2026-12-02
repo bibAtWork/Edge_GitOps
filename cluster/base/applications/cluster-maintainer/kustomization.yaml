@@ -9,6 +9,7 @@ configMapGenerator:
     namespace: cluster-maintainer
     files:
       - maintainer.py
+      - approved_rollout.py
       - node_exporter.py
       - ci_retries.py
       - renovate_workflows.py=../../../../scripts/ci/renovate_workflows.py

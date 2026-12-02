@@ -166,7 +166,17 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         with patch.object(GATE, "scan_image", side_effect=[8.0, 8.8]):
             verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update"])
         self.assertFalse(verdict["merge"])
+        self.assertFalse(verdict["security_clear"])
         self.assertIn("CVE posture worsens (8.0 -> 8.8)", str(verdict))
+
+    def test_security_evidence_can_pass_for_a_reviewed_non_regressing_update(self):
+        pair = {"old": "example.org/team/image:1.2.3", "new": "example.org/team/image:1.3.0",
+                "kind": "static", "path": "Deployment/demo"}
+        with patch.object(GATE, "scan_image", return_value=8.8), \
+                patch.object(GATE, "better_candidate", return_value=(True, "no better tag")):
+            verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update", "manual-review"])
+        self.assertTrue(verdict["security_clear"])
+        self.assertFalse(verdict["merge"])
 
     def test_vectorchord_image_gate_orders_minor_and_blocks_major(self):
         old = "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1"

@@ -41,7 +41,7 @@ rules:
     verbs: [get]
   - apiGroups: [apps]
     resources: [daemonsets]
-    resourceNames: [node-exporter]
+    resourceNames: [node-exporter, otel-agent]
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -49,6 +49,56 @@ kind: RoleBinding
 metadata:
   name: renovate-maintainer-rollout-reader
   namespace: monitoring-agents
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: lakehouse
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [lakehouse-dagster]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: lakehouse
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: monitoring
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [otel-collector-gateway]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: monitoring
 subjects:
   - kind: ServiceAccount
     name: rollout-reader
