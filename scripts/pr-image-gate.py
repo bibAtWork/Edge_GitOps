@@ -532,12 +532,13 @@ def evaluate(result: Dict[str, Any], trivy: str, crane: str,
     """Scan every changed pair and decide whether the PR may auto-merge."""
     verdict: Dict[str, Any] = {"pairs": [], "blockers": [], "merge": False}
 
+    review_blockers = []
     if "manual-review" in labels:
-        verdict["blockers"].append(
+        review_blockers.append(
             "manual-review label present - human sign-off required")
 
     for change in result.get("critical_changes", []):
-        verdict["blockers"].append(
+        review_blockers.append(
             f"critical component {change['file']}:{change['path']} changes "
             f"{change['old']} -> {change['new']} requires review under the version policy")
 
@@ -633,6 +634,8 @@ def evaluate(result: Dict[str, Any], trivy: str, crane: str,
         verdict["pairs"].append(row)
 
     has_scope = "minor-update" in labels or "security" in labels
+    verdict["security_clear"] = bool(has_scope and verdict["pairs"] and not verdict["blockers"])
+    verdict["blockers"][:0] = review_blockers
     verdict["merge"] = has_scope and not verdict["blockers"]
     verdict["still_high"] = any(p.get("still_high") for p in verdict["pairs"])
     return verdict
@@ -847,6 +850,7 @@ def main() -> int:
             with open(args.github_output, "a", encoding="utf-8") as fh:
                 fh.write(f"should_merge={'true' if verdict['merge'] else 'false'}\n")
                 fh.write(f"still_high={'true' if verdict['still_high'] else 'false'}\n")
+                fh.write(f"security_clear={'true' if verdict['security_clear'] else 'false'}\n")
         print(report, file=sys.stderr)
 
     text = json.dumps(result, indent=2)

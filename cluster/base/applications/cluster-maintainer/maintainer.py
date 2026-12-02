@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import approved_rollout
 import ci_retries
 import node_exporter
 from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, workload_profile
@@ -206,9 +207,11 @@ def trusted_origin(pr):
     )
 
 
-def approval(github, number, head, base, reviewed_chart=False):
+def approval(github, number, head, base, reviewed_chart=False, reviewed_workload=False):
     statuses = github.pages(f"{SOURCE}/commits/{head}/statuses")
     context = "reviewed-node-exporter" if reviewed_chart else "verified"
+    if reviewed_workload:
+        context = "approved-workload"
     for status in statuses:
         if status["context"] != f"renovate/{context}/{base}" or (
             (status.get("creator") or {}).get("login") != "github-actions[bot]"
@@ -297,6 +300,20 @@ def merge_readiness(github, pr, base):
 def classify(github, pr, base):
     if hold := policy_hold(pr):
         return hold, None
+    number, head = pr["number"], pr["head"]["sha"]
+    if number in approved_rollout.APPROVALS:
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        profile = approved_rollout.approved_patch(number, files)
+        if not profile:
+            return "human review (approved patch changed)", None
+        if workload_preflight(github, pr, base) != profile:
+            return "awaiting current workload preflight", None
+        if not approval(github, number, head, base, reviewed_workload=True):
+            return "awaiting current CI and workload security attestation", None
+        current = github.request(f"{SOURCE}/pulls/{number}")
+        if not trusted_origin(current) or current["state"] != "open" or current["head"]["sha"] != head:
+            return "review pending (PR changed)", None
+        return merge_readiness(github, current, base), profile
     if not any(label["name"] == "manual-review" for label in pr["labels"]):
         return decision(github, pr, base), None
     files = list(github.pages(f"{SOURCE}/pulls/{pr['number']}/files"))
@@ -525,9 +542,11 @@ def reconcile(github, audit, mode, feedback=None):
             if feedback:
                 feedback.sync(current, hold)
             continue
-        images = node_exporter.snapshot(base) if version else None
+        workload = version in approved_rollout.IMAGES
+        images = (approved_rollout.snapshot(version, base) if workload
+                  else node_exporter.snapshot(base) if version else None)
         if version and not images:
-            hold = "waiting for healthy node-exporter baseline"
+            hold = f"waiting for healthy {version if workload else 'node-exporter'} baseline"
             audit.record(number, head, base, hold)
             if feedback:
                 feedback.sync(current, hold)
@@ -549,9 +568,13 @@ def reconcile(github, audit, mode, feedback=None):
             raise APIError("GitHub did not accept the merge")
         if version:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
-            if not node_exporter.verify_rollout(merged["sha"], version, images):
+            verified = (approved_rollout.verify_rollout(version, merged["sha"]) if workload
+                        else node_exporter.verify_rollout(merged["sha"], version, images))
+            if not verified:
                 audit.record(number, head, base, "rollout verification failed", merged["sha"])
-                raise APIError("Node-exporter rollout did not verify")
+                if workload:
+                    github.request(f"{SOURCE}/issues/{number}/labels", {"labels": ["rollout-regression"]})
+                raise APIError("Workload rollout did not verify")
             audit.record(number, head, base, "rollout verified", merged["sha"])
         else:
             audit.record(number, head, base, "merged (CI-only pilot)", merged["sha"])
