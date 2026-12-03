@@ -127,7 +127,7 @@ spec:
               ],
               "timezone": "browser",
               "schemaVersion": 39,
-              "version": 9,
+              "version": 10,
               "refresh": "1d",
               "time": {
                 "from": "now-1y",
@@ -3882,12 +3882,12 @@ spec:
                   },
                   "targets": [
                     {
-                      "expr": "lakehouse_screener_all_unique_properties",
+                      "expr": "last_over_time(lakehouse_screener_all_unique_properties[36h])",
                       "refId": "A",
                       "legendFormat": "All unique properties"
                     },
                     {
-                      "expr": "lakehouse_screener_all_source_listings",
+                      "expr": "last_over_time(lakehouse_screener_all_source_listings[36h])",
                       "refId": "B",
                       "legendFormat": "All source listings"
                     }
@@ -3915,7 +3915,7 @@ spec:
                   },
                   "targets": [
                     {
-                      "expr": "lakehouse_screener_all_duplicate_rate",
+                      "expr": "last_over_time(lakehouse_screener_all_duplicate_rate[36h])",
                       "refId": "A",
                       "legendFormat": "Duplicate rate (all)"
                     }
