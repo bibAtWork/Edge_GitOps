@@ -82,11 +82,11 @@ def main():
         if not SHA.fullmatch(sha):
             continue
         receipt = RECEIPTS / f"{sha}.json"
-        if receipt.is_file() or path.stat().st_size > 8192:
+        if receipt.is_file():
             continue
         candidate = load(SOURCE / f"{sha}.candidate.json")
-        if not candidate or candidate.get("sha") != sha or not TAG.fullmatch(candidate.get("tag", "")) \
-                or not SHA.fullmatch(candidate.get("base", "")):
+        if not candidate or candidate.get("sha") != sha or not TAG.fullmatch(str(candidate.get("tag", ""))) \
+                or not SHA.fullmatch(str(candidate.get("base", ""))):
             continue
         review = review_candidate(candidate, load(path))
         if review is None:

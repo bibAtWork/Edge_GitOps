@@ -2,7 +2,9 @@
 
 import base64
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -65,14 +67,28 @@ def save(path, data):
 
 
 def load(path):
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    if path.is_symlink():
+        return None
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            details = os.fstat(stream.fileno())
+            if not stat.S_ISREG(details.st_mode) or details.st_size > 65536:
+                return None
+            data = json.loads(stream.read(65537))
+            return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
 
 
 def review_candidate(candidate, report):
     if not isinstance(report, dict) or type(report.get("relevant")) is not bool:
         return None
     paths = report.get("paths")
-    if not isinstance(paths, list) or not all(isinstance(path, str) and path in candidate["paths"] for path in paths):
+    relevant = candidate.get("paths")
+    if not isinstance(relevant, list) or not isinstance(paths, list) or not all(
+        isinstance(path, str) and path in relevant for path in paths
+    ):
         return None
     if report["relevant"] and not paths:
         return None
