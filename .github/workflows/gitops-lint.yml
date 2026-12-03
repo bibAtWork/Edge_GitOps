@@ -193,7 +193,7 @@ jobs:
       - name: Run the unit tests for scripts/ci
         run: python3 -m unittest discover -s scripts/ci/tests -v
       - name: Test CAO PR selection and merge gates
-        run: PYTHONPATH=cluster/base/applications/cao-sre/runtime python3 -m unittest -v test_pr_automation test_infra_alerts test_screener_context test_incident_replay
+        run: PYTHONPATH=cluster/base/applications/cao-sre/runtime python3 -m unittest -v test_pr_automation test_infra_alerts test_screener_context test_incident_replay test_fredy_review
       - name: Test resource accounting
         run: python3 scripts/test-resource-overcommit.py
 

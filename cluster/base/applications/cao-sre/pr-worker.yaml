@@ -127,6 +127,27 @@ spec:
                 - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
                 - {name: evidence, mountPath: /pr-state, subPath: pr-state}
+            - name: fredy-publisher
+              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              command: [python3, /config/fredy_publish.py]
+              env:
+                - name: GH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: cao-sre-pr-github, key: token}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 25m, memory: 64Mi}
+                limits: {cpu: 250m, memory: 256Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: evidence, mountPath: /fredy-review, subPath: fredy-review, readOnly: true}
+                - {name: evidence, mountPath: /fredy-published, subPath: fredy-published}
+                - {name: fredy-home, mountPath: /home/cao}
+                - {name: fredy-tmp, mountPath: /tmp}
           volumes:
             - name: config
               configMap: {name: cao-sre-pr-code, defaultMode: 0555}
@@ -144,6 +165,10 @@ spec:
               emptyDir: {sizeLimit: 128Mi}
             - name: tmp
               emptyDir: {sizeLimit: 512Mi}
+            - name: fredy-home
+              emptyDir: {sizeLimit: 32Mi}
+            - name: fredy-tmp
+              emptyDir: {sizeLimit: 256Mi}
             - name: evidence
               persistentVolumeClaim: {claimName: cao-sre-state}
 ---

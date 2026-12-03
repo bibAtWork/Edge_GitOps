@@ -35,7 +35,8 @@ def compose(agent: str, harness: str, source: str, overlay: str) -> str:
 
 
 def render(agent: str, harness: str, config: Path = CONFIG, output: Path = OUTPUT) -> Path:
-    source = (config / f"{agent}.md").read_text(encoding="utf-8")
+    filename = "fredy-review-profile.md" if agent == "fredy-review" else f"{agent}.md"
+    source = (config / filename).read_text(encoding="utf-8")
     overlay = (config / f"{harness}-overlay.yaml").read_text(encoding="utf-8")
     target = output / (f"{agent}-codex.md" if harness == "codex" else f"{agent}.md")
     target.write_text(compose(agent, harness, source, overlay), encoding="utf-8")
@@ -47,6 +48,7 @@ def main() -> None:
     for agent in AGENTS:
         for harness in HARNESSES:
             print(render(agent, harness))
+    print(render("fredy-review", "codex"))
 
 
 if __name__ == "__main__":

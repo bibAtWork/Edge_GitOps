@@ -36,12 +36,15 @@ configMapGenerator:
       - screener_context.py=runtime/screener_context.py
       - screener-monitor.md=flows/screener-monitor.md
       - infra-monitor.md=flows/infra-monitor.md
+      - fredy-review.md=flows/fredy-review.md
+      - fredy_review.py=runtime/fredy_review.py
       - screener-crew-controller.md=flows/screener-crew-controller.md
       - screener-triage.md=profiles/screener-triage.md
       - screener-rca.md=profiles/screener-rca.md
       - infra-triage.md=profiles/infra-triage.md
       - infra-rca.md=profiles/infra-rca.md
       - screener-runbook.md=profiles/screener-runbook.md
+      - fredy-review-profile.md=profiles/fredy-review.md
   - name: cao-sre-pr-code
     namespace: cao-sre
     files:
@@ -53,6 +56,8 @@ configMapGenerator:
       - pr_gate.py=runtime/pr_gate.py
       - pr_queue.py=runtime/pr_queue.py
       - pr_merge.py=runtime/pr_merge.py
+      - fredy_review.py=runtime/fredy_review.py
+      - fredy_publish.py=runtime/fredy_publish.py
       - screener-pr-draft.md=profiles/screener-pr-draft.md
       - opencode-pr.json=runtime/opencode-pr.json
 generatorOptions:

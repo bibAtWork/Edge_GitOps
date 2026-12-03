@@ -91,6 +91,19 @@ No agent can mutate production; a proposed change still needs operator review.
 The infrastructure gate and screener gate share a single-run controller, so
 simultaneous incidents queue instead of launching parallel investigators.
 
+### Fredy upstream review
+
+CAO runs `fredy-review` daily at 05:15 UTC. The gate checks the latest stable
+release of `orangecoding/fredy` against the last reviewed release. Changes to
+the screener adapters or their runtime dependencies start a Codex review. The
+agent writes only a relevance decision and selected public source paths. The
+separate PR publisher validates the release and its ancestry, then opens one
+draft PR per relevant release in `bibAtWork/real-estate-screener`. The draft
+updates the pinned commit and attribution. CI checks the adapter and browser
+contracts and a maintainer reviews the result. Candidate files, decisions and
+publication receipts are retained on the CAO volume. The initial watermark
+is Fredy 31.6.0, which was reviewed before enabling the flow.
+
 `LakehouseGoldStale` fires when the daily real-estate Gold publication is missing
 or over 26 hours old for 15 minutes. Its packet carries the publication timestamp
 at alert onset and at investigation time. Use those timestamps with Dagster's
