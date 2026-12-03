@@ -127,7 +127,7 @@ spec:
               ],
               "timezone": "browser",
               "schemaVersion": 39,
-              "version": 10,
+              "version": 11,
               "refresh": "1d",
               "time": {
                 "from": "now-1y",
@@ -2853,7 +2853,7 @@ spec:
                       "unit": "short"
                     }
                   },
-                  "description": "One point per successful daily Gold run. History begins with this lakehouse metric, not with the original Metabase database."
+                  "description": "Daily Gold history includes points reconstructed from dated Bronze archives. Each point uses the data available on its date."
                 },
                 {
                   "id": 18,
