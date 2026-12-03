@@ -4,6 +4,7 @@ set -eu
 mkdir -p /home/cao/reports /home/cao/handoffs /home/cao/incidents
 mkdir -p /home/cao/crew-queue
 mkdir -p /home/cao/pr-state
+mkdir -p /home/cao/fredy-review /home/cao/fredy-published
 mkdir -p /home/cao/.codex
 mkdir -p /home/cao/.config/opencode
 mkdir -p /home/cao/.aws/cli-agent-orchestrator/workflows
@@ -20,11 +21,13 @@ cao install /home/cao/agent-profiles/infra-triage.md
 cao install /home/cao/agent-profiles/infra-rca.md
 cao install /home/cao/agent-profiles/infra-triage-codex.md
 cao install /home/cao/agent-profiles/infra-rca-codex.md
+cao install /home/cao/agent-profiles/fredy-review-codex.md
 cao install retrospector --provider opencode_cli
 install -m 0644 /config/screener_crew.py /home/cao/.aws/cli-agent-orchestrator/workflows/screener_crew.py
 install -m 0644 /config/infra_crew.py /home/cao/.aws/cli-agent-orchestrator/workflows/infra_crew.py
 install -m 0644 /config/screener-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-monitor.md
 install -m 0644 /config/infra-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
+install -m 0644 /config/fredy-review.md /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
 install -m 0644 /config/screener-crew-controller.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-crew-controller.md
 python3 /config/metrics.py &
 metrics_pid=$!
@@ -51,6 +54,8 @@ cao schedule remove screener-monitor >/dev/null 2>&1 || true
 cao schedule add /home/cao/.aws/cli-agent-orchestrator/flows/screener-monitor.md
 cao schedule remove infra-monitor >/dev/null 2>&1 || true
 cao schedule add /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
+cao schedule remove fredy-review >/dev/null 2>&1 || true
+cao schedule add /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
 cao schedule remove screener-crew-controller >/dev/null 2>&1 || true
 cao schedule add /home/cao/.aws/cli-agent-orchestrator/flows/screener-crew-controller.md
 wait "$server_pid"
