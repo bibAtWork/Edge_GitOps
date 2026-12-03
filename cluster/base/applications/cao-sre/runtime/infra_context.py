@@ -8,7 +8,7 @@ import urllib.parse
 from pathlib import Path
 
 from alert_webhook import INFRA
-from recovery_evidence import RULES, archive_data, latest_workflow, match_failure, workflow_status
+from recovery_evidence import RULES, archive_data, latest_workflow, match_failure, metric_query, workflow_status
 from screener_context import kube_get, now, stamp
 
 INCIDENTS = Path(os.environ.get("CAO_INCIDENT_DIR", "/home/cao/incidents"))
@@ -18,6 +18,7 @@ TARGETS = {
         ("/api/v1/namespaces/platform-canary/pods?limit=30", "pods"))),
     "RecoveryPointStale": ("backup-system", ()),
     "RecoveryOffsiteStale": ("backup-system", ()),
+    "LakehouseGoldStale": ("lakehouse", ()),
     "LonghornDiskNotReady": ("longhorn-system", (
         ("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes?limit=30", "nodes"),)),
 }
@@ -80,10 +81,21 @@ def collect(alert, archive=None):
     started = target["starts_at"] or target["first_seen_at"] or target["updated_at"]
     workflow = latest_workflow(resources.get("workflows", []), started) if started else None
     failure = match_failure(workflow, started, target["dataset"])
-    return {"schema_version": 1, "namespace": namespace,
+    packet = {"schema_version": 1, "namespace": namespace,
             "observed_at": stamp(now()), "alert": target,
             "recovery_workflow": workflow, "recovery_failure": failure,
             "resources": resources, "tool_receipts": receipts}
+    if name == "LakehouseGoldStale":
+        series = "max(last_over_time(lakehouse_screener_snapshot_timestamp_seconds[30d]))"
+        observed_at = int(now().timestamp())
+        packet["gold_publication"] = {
+            "threshold_hours": 26,
+            "last_published_at_alert": metric_query(series, started or observed_at, receipts,
+                                                     "gold_published_at_alert").get("gold_published_at_alert"),
+            "last_published_now": metric_query(series, observed_at, receipts,
+                                               "gold_published_now").get("gold_published_now"),
+        }
+    return packet
 
 
 def write_packet(snapshot, incident_id):

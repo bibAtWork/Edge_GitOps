@@ -15,7 +15,7 @@ STATE = Path(os.environ.get("CAO_ALERT_STATE", "/home/cao/alert-state.json"))
 TOKEN = os.environ.get("CAO_ALERT_WEBHOOK_TOKEN", "")
 SCREENER = frozenset(("RealEstateScreenerUnavailable", "RealEstateScreenerFunctionalityFailed"))
 INFRA = frozenset(("PlatformCanarySyntheticFailed", "RecoveryPointStale",
-                   "RecoveryOffsiteStale", "LonghornDiskNotReady"))
+                   "RecoveryOffsiteStale", "LonghornDiskNotReady", "LakehouseGoldStale"))
 ALLOWED = SCREENER | INFRA
 # Grafana includes the full alert objects and a rendered message for up to ten alerts.
 MAX_BYTES = 64 * 1024

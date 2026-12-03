@@ -8202,6 +8202,60 @@ spec:
                   group_interval: 10m
                   repeat_interval: 6h
                 isPaused: false
+              - uid: lakehouse-gold-stale
+                title: LakehouseGoldStale
+                condition: B
+                data:
+                  - refId: A
+                    relativeTimeRange:
+                      from: 1800
+                      to: 0
+                    datasourceUid: victoriametrics
+                    model:
+                      expr: '(time() - max(last_over_time(lakehouse_screener_snapshot_timestamp_seconds[30d]))) or vector(2592000)'
+                      instant: true
+                      range: false
+                      refId: A
+                  - refId: B
+                    datasourceUid: '-100'
+                    model:
+                      type: threshold
+                      refId: B
+                      conditions:
+                        - evaluator:
+                            params: [93600]
+                            type: gt
+                          operator:
+                            type: and
+                          query:
+                            params: [A]
+                          reducer:
+                            params: []
+                            type: last
+                          type: query
+                      datasource:
+                        type: __expr__
+                        uid: '-100'
+                      expression: A
+                noDataState: Alerting
+                execErrState: Error
+                for: 15m
+                annotations:
+                  summary: The real-estate Gold snapshot is over 26 hours old or missing
+                  description: >-
+                    Compare the most recent Dagster Bronze, LLM and Silver/Gold
+                    runs with VictoriaMetrics publication. CAO records the last
+                    successful publication at alert time and at investigation time.
+                labels:
+                  severity: warning
+                  namespace: lakehouse
+                notification_settings:
+                  receiver: Telegram + CAO
+                  group_by: [alertname]
+                  group_wait: 1m
+                  group_interval: 10m
+                  repeat_interval: 6h
+                isPaused: false
           # OTel's Prometheus exporter maps the canary's unit "1" gauge to
           # platform_canary_synthetic_success_ratio. The old VMRule queried
           # the unexported name and could not notify through blackholed vmalert.
