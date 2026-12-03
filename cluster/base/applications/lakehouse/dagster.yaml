@@ -163,6 +163,8 @@ spec:
                 path: lakehouse/assets/bronze.py
               - key: screener.py
                 path: lakehouse/assets/screener.py
+              - key: screener_backfill.py
+                path: lakehouse/assets/screener_backfill.py
               - key: dedup.py
                 path: lakehouse/dedup.py
               - key: enrichment.py
