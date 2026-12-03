@@ -76,9 +76,9 @@ with the JSON-encoded token on stdin. The CAO Secret and Grafana Secret are
 rendered from the same encrypted source, so they cannot drift.
 
 `PlatformCanarySyntheticFailed`, `RecoveryPointStale`,
-`RecoveryOffsiteStale`, and `LonghornDiskNotReady` also go to Telegram and
+`RecoveryOffsiteStale`, `LonghornDiskNotReady`, and `LakehouseGoldStale` also go to Telegram and
 the same authenticated webhook. The independent infrastructure gate accepts
-only those four names, captures a bounded status packet from the affected
+only those names, captures a bounded status packet from the affected
 namespace, and enqueues an `infra_crew` run. Its infrastructure RBAC permits
 read-only access to canary Jobs/Pods, backup Workflows, one ConfigMap of
 normalized recovery error codes, and Longhorn Nodes. Recovery investigations
@@ -90,6 +90,12 @@ triage/RCA profiles and records outcomes through CAO's native learning API.
 No agent can mutate production; a proposed change still needs operator review.
 The infrastructure gate and screener gate share a single-run controller, so
 simultaneous incidents queue instead of launching parallel investigators.
+
+`LakehouseGoldStale` fires when the daily real-estate Gold publication is missing
+or over 26 hours old for 15 minutes. Its packet carries the publication timestamp
+at alert onset and at investigation time. Use those timestamps with Dagster's
+Bronze, LLM and Silver/Gold outcomes to distinguish a pipeline failure from a
+metrics publishing failure. A historical replay cannot clear this freshness alert.
 
 The gate also reads `/health/ingestion`: it investigates a confirmed low-yield
 search or at least two exact plot-extraction mismatches among 20 labeled recent

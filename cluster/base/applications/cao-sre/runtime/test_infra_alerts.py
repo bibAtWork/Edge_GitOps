@@ -34,6 +34,20 @@ class InfraAlertTests(unittest.TestCase):
                  "labels": {"alertname": "FalcoCriticalEvent"}}
         self.assertEqual(apply_notification({}, {"alerts": [alert]}, 100), {})
 
+    def test_gold_staleness_captures_only_the_publication_timestamps(self):
+        notice = {"alerts": [{"status": "firing", "fingerprint": "one",
+                              "labels": {"alertname": "LakehouseGoldStale"},
+                              "annotations": {"description": "must-not-copy"}}]}
+        alert = next(iter(apply_notification({}, notice, 100).values()))
+        with patch("infra_context.metric_query", side_effect=[{"gold_published_at_alert": 10},
+                                                              {"gold_published_now": 200}]) as query:
+            packet = collect(alert)
+        self.assertEqual(packet["namespace"], "lakehouse")
+        self.assertEqual(packet["gold_publication"], {"threshold_hours": 26,
+                         "last_published_at_alert": 10, "last_published_now": 200})
+        self.assertEqual(query.call_args_list[0].args[1], 100)
+        self.assertNotIn("must-not-copy", json.dumps(packet))
+
     def test_one_incident_per_firing_episode(self):
         signal = [{"key": "LonghornDiskNotReady:disk-a",
                    "confirmed_alert": "LonghornDiskNotReady"}]
