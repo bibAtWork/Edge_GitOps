@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Collect public Fredy release evidence for a credential-free CAO review."""
 
 import base64
