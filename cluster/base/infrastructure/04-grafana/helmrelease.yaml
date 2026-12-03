@@ -9676,8 +9676,7 @@ spec:
             folder: Infrastructure
             interval: 1m
             rules:
-              # First postcode evidence is exposed for four minutes, spanning
-              # several scrapes and one-minute evaluations without a polling Job.
+              # The screener exposes one digest for each completed collection.
               - uid: screener-new-postcode-listing
                 title: ScreenerNewPostcodeListing
                 condition: B
@@ -9688,7 +9687,7 @@ spec:
                       to: 0
                     datasourceUid: victoriametrics
                     model:
-                      expr: 'screener_new_postcode_listing{postal_code=~"72764|72766"} == 1'
+                      expr: 'screener_postcode_digest == 1'
                       instant: true
                       range: false
                       refId: A
@@ -9717,15 +9716,16 @@ spec:
                 execErrState: Error
                 for: 0m
                 annotations:
-                  summary: 'New property in {{ "{{" }} $labels.postal_code }}'
+                  summary: '{{ "{{" }} $labels.listing_count }} neue Treffer für PLZ 72764 und 72766'
                   description: >-
-                    {{ "{{" }} $labels.provider }} listing {{ "{{" }} $labels.source_id }}:
-                    {{ "{{" }} $labels.url }}
+                    {{ "{{" }} $labels.digest }}
+
+                    Alle Treffer dieses Suchlaufs: https://screener.homelab.data-harness.org/postcode-batches/{{ "{{" }} $labels.batch_id }}
                 labels:
                   severity: info
                 notification_settings:
                   receiver: Telegram Listings
-                  group_by: [alertname, grafana_folder, provider, source_id]
+                  group_by: [alertname, grafana_folder, batch_id]
                   group_wait: 30s
                   group_interval: 5m
                   repeat_interval: 1d
