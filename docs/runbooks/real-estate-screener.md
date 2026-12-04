@@ -158,11 +158,11 @@ panels include only the latest successful overview for states refreshed within 4
 The **Fresh state overviews (of 16)** and per-state freshness panels expose missing or
 stale coverage; do not treat a partial count as a national total.
 
-The `Screener deployment check` workflow runs after relevant merges on the
-existing `[self-hosted, homelab]` runner. It waits for Flux to apply the pushed
-revision, checks database and web readiness, then runs HTTP functionality checks
-through a temporary local port-forward. A queued workflow means no matching
-runner is available, not proof that the service is running.
+Flux runs the `screener-deployment-check` Job when the screener image,
+configuration, or verifier changes. The Job waits for the pinned image and
+rollout, checks PostgreSQL and the collector image, then exercises the web API
+and verifies the HTTPS sign-in redirect. Check the latest result with
+`kubectl -n real-estate-screener logs job/screener-deployment-check`.
 
 ```bash
 kubectl get cluster,pods,cronjobs -n real-estate-screener
