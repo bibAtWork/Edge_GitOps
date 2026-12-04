@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
 
 from fredy_review import PIN, SHA, TAG, UPSTREAM, api, load, relevant_paths, review_candidate, save, stable_release
 
@@ -32,6 +33,17 @@ def patch_pin(repo, old, sha):
         notice.write_text(text.replace(f"`{old}`", f"`{sha}`", 1), encoding="utf-8")
 
 
+def proposal_body(tag, paths, branch):
+    checks = f"https://github.com/{REPO}/actions/workflows/build.yml?query={quote(f'branch:{branch}', safe='')}"
+    return (f"Daily CAO review identified relevant upstream changes in Fredy {tag}.\n\n"
+            f"[Upstream release](https://github.com/{UPSTREAM}/releases/tag/{tag})\n\n"
+            + "\n".join(f"- `{path}`" for path in paths)
+            + f"\n\nReview the adapter diff and the Fredy browser comparison in [CI]({checks}). "
+            "The comparison records per-search Kleinanzeigen listing counts, success on paired detail URLs, "
+            "and peak container memory. Review repeated regressions before merging. "
+            "If the comparison is inconclusive, repeat it from a network that can reach the portal before deployment.\n")
+
+
 def publish(candidate, paths):
     tag, sha = candidate["tag"], candidate["sha"]
     if stable_release() != (tag, sha) or not set(paths) <= set(relevant_paths(candidate["base"], sha)):
@@ -42,10 +54,7 @@ def publish(candidate, paths):
         return {"status": "existing_pr", "url": opens}
 
     title = f"fix(deps): update Fredy to {tag}"
-    body = (f"Daily CAO review identified relevant upstream changes in Fredy {tag}.\n\n"
-            f"[Upstream release](https://github.com/{UPSTREAM}/releases/tag/{tag})\n\n"
-            + "\n".join(f"- `{path}`" for path in paths)
-            + "\n\nReview the adapter diff and validate the collector, search fixtures, and browser container in CI before merging.\n")
+    body = proposal_body(tag, paths, branch)
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
         repo = directory / "repo"
