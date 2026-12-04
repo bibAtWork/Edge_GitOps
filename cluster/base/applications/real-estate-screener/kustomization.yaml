@@ -15,14 +15,29 @@ resources:
 - akoga.yaml
 - etf-benchmark.yaml
 - auctions.yaml
+- deployment-check.yaml
 - access.yaml
 configMapGenerator:
 - name: screener-config
   files:
   - config/config.json
   - config/macro.config.json
+- name: screener-deployment-check
+  files:
+  - config/deployment-check.mjs
 images:
 - name: ghcr.io/bibatwork/real-estate-screener
   # One immutable image for web, collectors, all scheduled imports and their
   # migration init containers. Renovate tracks this Kustomize newTag.
   newTag: v1.33.0@sha256:8120ce2c78c439f2b605ad19a0e8797168cbcafd5f40905e0a2f29955fc24095
+replacements:
+- source:
+    kind: Deployment
+    name: screener-web
+    fieldPath: spec.template.spec.containers.[name=web].image
+  targets:
+  - select:
+      kind: Job
+      name: screener-deployment-check
+    fieldPaths:
+    - spec.template.spec.containers.[name=verifier].env.[name=EXPECTED_IMAGE].value
