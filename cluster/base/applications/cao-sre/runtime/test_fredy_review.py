@@ -9,6 +9,14 @@ import fredy_review
 
 
 class FredyReviewTests(unittest.TestCase):
+    def test_proposal_links_paired_benchmark_without_claiming_results(self):
+        body = fredy_publish.proposal_body("31.7.0", ["lib/provider/kleinanzeigen.js"], "cao-sre/fredy-123")
+        self.assertIn("branch%3Acao-sre%2Ffredy-123", body)
+        self.assertIn("Kleinanzeigen listing counts", body)
+        self.assertIn("detail URLs", body)
+        self.assertIn("peak container memory", body)
+        self.assertIn("inconclusive", body)
+
     def test_docs_and_unused_providers_do_not_trigger_review(self):
         comparison = {"status": "ahead", "files": [
             {"filename": "README.md"}, {"filename": "lib/provider/funda.js"}, {"filename": "package.json"}]}
