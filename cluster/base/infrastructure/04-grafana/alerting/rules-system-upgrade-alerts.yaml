@@ -1,0 +1,161 @@
+alerting:
+  rules-system-upgrade-alerts.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: System Upgrade Alerts
+        folder: Infrastructure
+        interval: 5m
+        rules:
+          # Talos renews kubelet certificates after a kubelet restart.
+          # An OS upgrade normally provides that restart, but version pins
+          # can remain unchanged for a year. node_boot_time_seconds comes
+          # from node-exporter on each node; confirmed present in the live
+          # VictoriaMetrics datasource on 2026-10-02.
+          - uid: talos-kubelet-restart-due
+            title: TalosKubeletRestartDue
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: '(time() - node_boot_time_seconds{job="node-exporter"}) / 86400'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [330]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 1h
+            annotations:
+              summary: >-
+                A Talos node needs a planned restart before kubelet certificate renewal is overdue
+              description: >-
+                The node-exporter instance named in this alert has been up for more than 330 days. Talos requires the kubelet to restart at least once a year to rotate its certificates. Schedule a Talos upgrade or a controlled node reboot before day 365, after checking recovery points and offsite copies. Verify a new boot time and node readiness afterward. Follow docs/runbooks/talos-pki-maintenance.md; do not rotate the root CA for this.
+            labels:
+              severity: warning
+            isPaused: false
+          # kube_job_status_start_time/succeeded come from kube-state-
+          # metrics, confirmed present for cattle-system Jobs by direct
+          # query against vmsingle on 2026-09-04. `unless on(job_name)` on
+          # a metric family that ONLY carries succeeded==1 series drops any
+          # job_name that has already succeeded, leaving only jobs still
+          # running or that gave up -- both read the same way here, since
+          # a Job that exhausted SYSTEM_UPGRADE_JOB_BACKOFF_LIMIT (see
+          # operator/helmrelease.yaml) never sets succeeded and its
+          # start_time stops advancing, so elapsed time keeps climbing
+          # past the threshold below exactly like a hang would.
+          #
+          # `or vector(0)` guarantees a value even on the normal six days
+          # a week with no matching Job at all, so noDataState never has
+          # to guess between "nothing running" and "query broke".
+          #
+          # 1200s (20m): every completed run this cluster has seen,
+          # including the one that needed a retry, finished in well under
+          # that; ACTIVE_DEADLINE_SECONDS still kills the Job at 2700s
+          # regardless, so this fires with ~25 minutes to spare for
+          # someone to look before that happens.
+          - uid: stuck-upgrade-job
+            title: StuckUpgradeJob
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 60
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    max((time() -
+                    kube_job_status_start_time{namespace="cattle-system",
+                    job_name=~"apply-talos-.*"}) unless on(job_name)
+                    kube_job_status_succeeded{namespace="cattle-system",
+                    job_name=~"apply-talos-.*"} == 1) or vector(0)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1200]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: >-
+                A Talos/Kubernetes upgrade Job has not completed in over 20 minutes
+              description: >-
+                apply-talos-controlplane or apply-talos-kubernetes has been running (or exhausted its retries trying to) for more than 20 minutes without succeeding -- every clean run so far, including one that needed a retry, finished well inside that. Check `kubectl get jobs -n cattle-system` and `kubectl logs -n cattle-system -l upgrade.cattle.io/plan=<plan>` first. On 2026-09-03 the cause was talosctl's own --drain=true evicting Kyverno's admission controller, which fails closed and blocked every pod create cluster-wide, including the retry pods for this same Job -- that specific failure mode is now fixed (--drain=false on all three Plans), but this alert exists because the next cause is not guaranteed to be the same one.
+            labels:
+              severity: critical
+            isPaused: false
+      # 2026-09-04. Ported from 02-victoriametrics-stack/alert-rules.yaml,
+      # which is deleted in the same commit.
+      #
+      # Those five VMRules reported `operational` for their whole life and
+      # could never have notified anyone: vmalert runs with
+      # `-notifier.blackhole=true` and this cluster has no Alertmanager, so
+      # every alert they produced was discarded. vmalert itself stays --
+      # it also evaluates 253 chart-shipped RECORDING rules that dashboards
+      # read, which is why the fix is to move the alerting rules here rather
+      # than to remove vmalert.
+      #
+      # Two of the nine were not ported, and two more were wrong on their
+      # own terms -- all four found by querying the metric before trusting
+      # the rule, which is the only reason they surfaced at all:
+      #
+      #   - CiliumL7PolicyAccessDenied read envoy_cilium_access_denied.
+      #     That metric family does not exist here at all: the Gateway moved
+      #     off Cilium's embedded GatewayClass to Envoy Gateway on
+      #     2026-08-16 (ADR-001), so Cilium's L7 proxy is no longer in the
+      #     data path and never will be again. Dropped rather than ported.
+      #   - TrivyExposedSecret is already covered by ImageExposedSecret.
+      #   - TrivyRBACCritical read trivy_resource_rbacassessments, which
+      #     does not exist. The real names are trivy_role_rbacassessments
+      #     and trivy_clusterrole_clusterrbacassessments. Corrected below.
+      #   - Both Trivy rules matched severity="CRITICAL". The label value is
+      #     title case, "Critical". They could not have matched even with a
+      #     working notifier. Corrected below.
+      # The screener alert pair is also sent to the read-only CAO crew.
+      # Other infrastructure rules retain their human-only route until
+      # domain-specific evidence collectors and permissions exist.
