@@ -71,7 +71,8 @@ Project editors can edit draft items. The GitHub PR timeline and Actions history
 retain independent evidence of merges.
 
 The pilot can merge Renovate coverage npm updates, version-only updates to
-the OPA CLI used by the RBAC guardrail, and same-major updates to the
+the OPA CLI used by the RBAC guardrail and matching version bumps in both
+Trivy CI installers, and same-major updates to the
 node-exporter Helm chart. It requires successful CI for the exact head
 and base, a clean GitHub merge state and a rebase onto that base. Coverage
 updates also require the image gate and npm audit when the lockfile changes.

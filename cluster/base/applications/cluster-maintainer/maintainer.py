@@ -28,7 +28,15 @@ PILOT_FILES = {
     ".github/renovate-coverage/package-lock.json",
 }
 OPA_WORKFLOW = ".github/workflows/rbac-guardrail.yml"
-OPA_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
+TRIVY_WORKFLOWS = {
+    ".github/workflows/trivy-auto-patch.yml",
+    ".github/workflows/trivy-automerge.yml",
+}
+CI_INSTALLERS = {
+    frozenset({OPA_WORKFLOW}): "OPA",
+    frozenset(TRIVY_WORKFLOWS): "Trivy",
+}
+INSTALLER_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
 HOLDS = {"major-update", "rollout-regression"}
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
@@ -252,27 +260,35 @@ def policy_hold(pr):
         return "human review (another merge owner)"
 
 
+def installer_version_change(file, installer):
+    lines = (file.get("patch") or "").splitlines()
+    changes = [line for line in lines if line.startswith(("+", "-"))]
+    if len(changes) != 2 or changes[0][0] != "-" or changes[1][0] != "+":
+        return None
+    first_change = lines.index(changes[0])
+    if lines[first_change - 2:first_change] != [f"       - name: Install {installer}", "         run: |"]:
+        return None
+    old, new = map(INSTALLER_VERSION_LINE.fullmatch, changes)
+    if not old or not new:
+        return None
+    old_version, new_version = (tuple(map(int, match.groups())) for match in (old, new))
+    if old_version[0] == new_version[0] and new_version > old_version:
+        return old_version, new_version
+
+
 def ci_only_update(files):
     if not files or any(entry["status"] != "modified" for entry in files):
         return False
-    paths = {entry["filename"] for entry in files}
+    paths = frozenset(entry["filename"] for entry in files)
+    if len(paths) != len(files):
+        return False
     if paths <= PILOT_FILES:
         return True
-    if len(files) != 1 or paths != {OPA_WORKFLOW}:
+    installer = CI_INSTALLERS.get(paths)
+    if not installer:
         return False
-    lines = (files[0].get("patch") or "").splitlines()
-    changes = [line for line in lines if line.startswith(("+", "-"))]
-    if len(changes) != 2 or changes[0][0] != "-" or changes[1][0] != "+":
-        return False
-    first_change = lines.index(changes[0])
-    if lines[first_change - 2:first_change] != ["       - name: Install OPA", "         run: |"]:
-        return False
-    old = OPA_VERSION_LINE.fullmatch(changes[0])
-    new = OPA_VERSION_LINE.fullmatch(changes[1])
-    if not old or not new:
-        return False
-    old_version, new_version = (tuple(map(int, match.groups())) for match in (old, new))
-    return old_version[0] == new_version[0] and new_version > old_version
+    versions = {installer_version_change(file, installer) for file in files}
+    return len(versions) == 1 and None not in versions
 
 
 def decision(github, pr, base):

@@ -169,6 +169,21 @@ class PolicyTest(unittest.TestCase):
                 self.assertFalse(worker.ci_only_update([entry | {"patch": unsafe}]))
         self.assertFalse(worker.ci_only_update([entry, {"filename": "other", "status": "modified"}]))
 
+    def test_trivy_ci_requires_the_same_version_change_in_both_installers(self):
+        diff = ("@@ -88,7 +88,7 @@\n       - name: Install Trivy\n         run: |\n"
+                "-          VERSION=v0.76.2\n+          VERSION=v0.77.0\n")
+        files = [{"filename": name, "status": "modified", "patch": diff}
+                 for name in sorted(worker.TRIVY_WORKFLOWS)]
+        self.assertTrue(worker.ci_only_update(files))
+        self.assertFalse(worker.ci_only_update(files[:1]))
+        for unsafe in (
+            diff.replace("v0.77.0", "v0.78.0"),
+            diff.replace("v0.77.0", "v1.0.0"),
+            diff + "+          other-command\n",
+        ):
+            with self.subTest(diff=unsafe):
+                self.assertFalse(worker.ci_only_update([files[0], files[1] | {"patch": unsafe}]))
+
     @patch.object(worker, "approval", return_value=False)
     def test_cvss_label_cannot_replace_the_security_attestation(self, approval):
         github = Mock()
