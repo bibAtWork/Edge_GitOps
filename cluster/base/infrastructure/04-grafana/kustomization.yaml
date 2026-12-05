@@ -13,8 +13,10 @@ resources:
 # reach into either. Flux's helm-controller watches valuesFrom ConfigMaps and
 # re-reconciles when one changes, and the mounted dashboards ConfigMap updates in
 # place, so the hash is not needed to propagate a change.
+# Keep the dashboard map distinct from the chart-owned grafana-dashboards-default.
+# Helm removes its old map during the switch from inline dashboards.
 configMapGenerator:
-  - name: grafana-dashboards-default
+  - name: grafana-provisioned-dashboards
     namespace: monitoring
     options:
       disableNameSuffixHash: true

@@ -6,7 +6,7 @@ import re
 
 import yaml
 
-from scripts.ci.common import grafana_alert_groups
+from scripts.ci.common import GRAFANA, grafana_alert_groups
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -35,6 +35,24 @@ class GrafanaAlertTemplateSafety(unittest.TestCase):
             if unescaped.search(value)
         ]
         self.assertEqual(offenders, [])
+
+
+class GrafanaDashboardProvisioning(unittest.TestCase):
+    def test_dashboard_configmap_is_distinct_from_the_helm_owned_map(self):
+        release = yaml.safe_load((GRAFANA / "helmrelease.yaml").read_text(encoding="utf-8"))
+        kustomization = yaml.safe_load((GRAFANA / "kustomization.yaml").read_text(encoding="utf-8"))
+        release_name = release["spec"].get("releaseName", release["metadata"]["name"])
+        generated_maps = {
+            generator["name"]: generator
+            for generator in kustomization["configMapGenerator"]
+        }
+        dashboard_maps = release["spec"]["values"]["dashboardsConfigMaps"]
+        self.assertIn("default", dashboard_maps)
+        for provider, name in dashboard_maps.items():
+            self.assertNotEqual(name, f"{release_name}-dashboards-{provider}")
+            self.assertIn(name, generated_maps)
+            self.assertEqual(generated_maps[name]["namespace"], release["metadata"]["namespace"])
+            self.assertTrue(generated_maps[name]["options"]["disableNameSuffixHash"])
 
 
 if __name__ == "__main__":
