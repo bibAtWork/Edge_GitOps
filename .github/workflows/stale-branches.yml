@@ -1,0 +1,31 @@
+name: Stale branches
+
+# Lists remote branches whose work is already merged. delete_branch_on_merge is
+# on now, so this only catches what that misses (a branch pushed after its PR
+# merged, a PR closed by hand). Weekly runs only report; run it by hand with
+# delete=true to remove them. Logic: scripts/ci/stale_branches.py.
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: 'Delete the branches listed as "delete:"'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: python3 scripts/ci/stale_branches.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STALE_BRANCHES_DELETE: ${{ inputs.delete }}
