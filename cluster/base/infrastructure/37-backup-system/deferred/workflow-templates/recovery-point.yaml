@@ -33,9 +33,9 @@ metadata:
 spec:
   entrypoint: main
   onExit: cleanup
-  # Include time queued for a shared mutex in the workflow deadline. A pod's
-  # deadline starts only after it exists and cannot bound that wait. Leave room
-  # for a full backup and restore test while releasing the next daily slot.
+  # Bound the active workflow, including steps waiting for the repository-init
+  # lock before a pod exists. The clock starts after the workflow-level lock
+  # admits the run.
   activeDeadlineSeconds: 21600
   # Serialize scheduled, catch-up, and manual recovery points, so concurrent
   # scratch restores cannot saturate the single node's storage.
