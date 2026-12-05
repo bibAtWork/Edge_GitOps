@@ -86,6 +86,20 @@ One restic password opens both repositories. **Without it, neither can be read**
 Sundays 04:30. Point-in-time recovery reaches back 7 days, locally only. Beyond that, and after
 total loss, the unit of recovery is a daily point.
 
+### Stalled recovery workflows
+
+Recovery-point workflows have a six-hour deadline, including time spent waiting
+for the shared local repository initialization mutex. If several applications
+wait for that mutex, check the holder in each workflow's
+`.status.synchronization.mutex` and inspect its pods. A terminal holder can
+still have a workflow marked `Running`.
+
+When the holder's pods are terminal, stop the single workflow with Argo's
+`Stop` strategy so its exit cleanup runs. Keep the failed workflow as evidence.
+Confirm the waiting workflows resume, then check for a fresh `VALIDATED` record
+and a separate offsite verification. A backlog run can finish today and still
+carry an older recovery-point timestamp.
+
 ## A2. Choosing a point
 
 Restore all of an application's datasets from **one** point: `immich-db` with `immich-media`,
