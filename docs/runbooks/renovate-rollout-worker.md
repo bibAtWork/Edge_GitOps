@@ -130,6 +130,21 @@ workload preflight, non-regressing Trivy scan, successful CI and a healthy
 cluster baseline. It verifies Flux and the named workloads at the merge
 revision. A failed verification records a rollout regression for review.
 
+Zot uses the same workload-review workflow and the shared chart reader. CI
+requires a version-only chart change and equivalent renders of the old and
+new chart with the deployed values. The maintainer verifies the old chart
+and StatefulSet are ready, then confirms Flux, Helm and the StatefulSet
+converged on the merged revision with the same container images.
+
+If Helm reports an upgrade failure twice for the same Zot version and Flux
+revision, the worker applies the review hold and opens a revert PR that
+restores the exact parent Git tree. It pauses further merges while that
+revert is open, requires all applicable CI on the revert head, then checks
+Flux restored the previous chart. A moved base, unexpected tree, failed CI
+or ambiguous rollout stays with an operator. Renovate proposals on the
+same dependency branch stay in review while the prior regression label is
+present.
+
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
 2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies

@@ -11,6 +11,7 @@ WORKLOAD_PROFILES = {
     "aws-cli": frozenset({f"{INFRASTRUCTURE}/01-seaweedfs/bucket-init-job.yaml"}),
     "keycloak": frozenset({f"{INFRASTRUCTURE}/26-keycloak/config-cli-job.yaml"}),
     "node-exporter": frozenset({f"{INFRASTRUCTURE}/35-node-exporter/helmrelease.yaml"}),
+    "zot": frozenset({f"{INFRASTRUCTURE}/12-zot/operator/helmrelease.yaml"}),
     "dagster": frozenset({"cluster/base/applications/lakehouse/dagster.yaml"}),
     "otel": frozenset({
         f"{INFRASTRUCTURE}/03-otel-collector/daemonset.yaml",
