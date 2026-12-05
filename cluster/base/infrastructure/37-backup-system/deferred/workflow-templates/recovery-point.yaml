@@ -37,6 +37,11 @@ spec:
   # deadline starts only after it exists and cannot bound that wait. Leave room
   # for a full backup and restore test while releasing the next daily slot.
   activeDeadlineSeconds: 21600
+  # Serialize scheduled, catch-up, and manual recovery points, so concurrent
+  # scratch restores cannot saturate the single node's storage.
+  synchronization:
+    mutexes:
+      - name: recovery-point-run
   arguments:
     parameters:
       - name: application

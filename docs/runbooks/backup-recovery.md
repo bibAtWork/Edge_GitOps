@@ -89,8 +89,9 @@ total loss, the unit of recovery is a daily point.
 ### Stalled recovery workflows
 
 Recovery-point workflows have a six-hour deadline, including time spent waiting
-for the shared local repository initialization mutex. If several applications
-wait for that mutex, check the holder in each workflow's
+for a mutex. The `recovery-point-run` mutex lets one recovery point run at a
+time, including catch-up and manual runs. The local repository initialization
+step has its own mutex. If several applications wait, check the holder in each workflow's
 `.status.synchronization.mutex` and inspect its pods. A terminal holder can
 still have a workflow marked `Running`.
 
