@@ -157,7 +157,7 @@ spec:
             options:
               path: /var/lib/grafana/dashboards/default
     dashboardsConfigMaps:
-      default: grafana-dashboards-default
+      default: grafana-provisioned-dashboards
     alerting:
       templates.yaml:
         apiVersion: 1
