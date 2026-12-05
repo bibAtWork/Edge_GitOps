@@ -16,6 +16,7 @@ on:
       - cluster/base/infrastructure/03-otel-collector/daemonset.yaml
       - cluster/base/infrastructure/03-otel-collector/gateway-deployment.yaml
       - cluster/base/infrastructure/08-external-dns/helmrelease.yaml
+      - cluster/base/infrastructure/12-zot/operator/helmrelease.yaml
       - cluster/base/infrastructure/26-keycloak/config-cli-job.yaml
       - cluster/base/infrastructure/35-node-exporter/helmrelease.yaml
 

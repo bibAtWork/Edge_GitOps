@@ -1,4 +1,4 @@
-"""Observe node-exporter through named, read-only Kubernetes API endpoints."""
+"""Observe equivalent chart upgrades through named Kubernetes API endpoints."""
 
 import json
 import os
@@ -10,8 +10,18 @@ from urllib.request import Request, urlopen
 
 TOKEN_DIRECTORY = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 FLUX = "/apis/kustomize.toolkit.fluxcd.io/v1/namespaces/flux-system/kustomizations"
-RELEASE = "/apis/helm.toolkit.fluxcd.io/v2/namespaces/monitoring-agents/helmreleases/node-exporter"
-DAEMONSET = "/apis/apps/v1/namespaces/monitoring-agents/daemonsets/node-exporter"
+CHART_TARGETS = {
+    "node-exporter": ("monitoring-agents", "daemonsets"),
+    "zot": ("zot", "statefulsets"),
+}
+
+
+def chart_resources(profile):
+    namespace, kind = CHART_TARGETS[profile]
+    return (
+        f"/apis/helm.toolkit.fluxcd.io/v2/namespaces/{namespace}/helmreleases/{profile}",
+        f"/apis/apps/v1/namespaces/{namespace}/{kind}/{profile}",
+    )
 
 
 def kube_get(path):
@@ -33,33 +43,63 @@ def ready(resource):
     )
 
 
-def snapshot(revision, version=None):
+def flux_applied(revision):
     for name in ("flux-system", "operators-ready", "config"):
         inventory = kube_get(f"{FLUX}/{name}")
         if not ready(inventory) or inventory["status"].get("lastAppliedRevision") != f"ops/talos_linux@sha1:{revision}":
-            return None
-    release = kube_get(RELEASE)
+            return False
+    return True
+
+
+def snapshot(revision, version=None, profile="node-exporter"):
+    if not flux_applied(revision):
+        return None
+    release_path, workload_path = chart_resources(profile)
+    release = kube_get(release_path)
     if not ready(release):
         return None
     configured = release["spec"]["chart"]["spec"]["version"]
     latest = next(iter(release["status"].get("history", [])), {})
     if (version and configured != version) or latest.get("chartVersion") != configured or latest.get("status") != "deployed":
         return None
-    ds = kube_get(DAEMONSET)
-    status = ds["status"]
-    desired = status.get("desiredNumberScheduled", 0)
-    if status.get("observedGeneration") != ds["metadata"]["generation"] or desired < 1:
+    workload = kube_get(workload_path)
+    status = workload.get("status", {})
+    if CHART_TARGETS[profile][1] == "daemonsets":
+        desired = status.get("desiredNumberScheduled", 0)
+        counters = ("updatedNumberScheduled", "numberReady", "numberAvailable")
+    else:
+        desired = workload["spec"].get("replicas", 0)
+        counters = ("replicas", "updatedReplicas", "readyReplicas")
+        if not status.get("currentRevision") or status.get("currentRevision") != status.get("updateRevision"):
+            return None
+    if status.get("observedGeneration") != workload["metadata"]["generation"] or desired < 1:
         return None
-    if any(status.get(field) != desired for field in ("updatedNumberScheduled", "numberReady", "numberAvailable")):
+    if any(status.get(field) != desired for field in counters):
         return None
-    return {container["name"]: container["image"] for container in ds["spec"]["template"]["spec"]["containers"]}
+    pod = workload["spec"]["template"]["spec"]
+    return {container["name"]: container["image"] for container in pod.get("initContainers", []) + pod["containers"]}
 
 
-def verify_rollout(revision, version, images, timeout=480):
+def verify_rollout(revision, version, images, timeout=480, profile="node-exporter"):
     deadline = time.monotonic() + timeout
     while True:
-        if snapshot(revision, version) == images:
+        current = snapshot(revision, version, profile)
+        if current and (images is None or current == images):
             return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(10)
+
+
+def upgrade_failed(revision, version, profile):
+    if not flux_applied(revision):
+        return False
+    release_path, _ = chart_resources(profile)
+    release = kube_get(release_path)
+    status = release.get("status", {})
+    return (release["spec"]["chart"]["spec"]["version"] == version
+            and status.get("lastAttemptedRevision") == version
+            and any(condition.get("type") == "Ready" and condition.get("status") == "False"
+                    and condition.get("observedGeneration") == release["metadata"]["generation"]
+                    and condition.get("reason") == "UpgradeFailed"
+                    for condition in status.get("conditions", [])))

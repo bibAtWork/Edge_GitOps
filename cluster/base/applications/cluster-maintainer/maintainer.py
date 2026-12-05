@@ -5,7 +5,9 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
+from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -13,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import approved_rollout
 import ci_retries
 import node_exporter
-from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, workload_profile
+from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, required_workflows, workload_profile
 
 
 OWNER = "bibAtWork"
@@ -41,6 +43,9 @@ HOLDS = {"major-update", "rollout-regression"}
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
+EQUIVALENT_CHARTS = {"cluster/base/infrastructure/12-zot/operator/helmrelease.yaml": "zot"}
+CHART_VERSION_LINE = re.compile(r"[+-] {6}version: ((\d+)\.(\d+)\.(\d+))")
+REVERT_REF = re.compile(r"cluster-maintainer/revert-(\d+)-([a-f0-9]{40})")
 REVIEW_PROFILES = {
     "cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml": "S3 bootstrap smoke test",
     "cluster/base/infrastructure/01-seaweedfs/helmrelease.yaml": "storage rollout and recovery test",
@@ -56,6 +61,12 @@ class APIError(Exception):
     def __init__(self, message, status=None):
         super().__init__(message)
         self.status = status
+
+
+class ChartUpdate(NamedTuple):
+    profile: str
+    before: str
+    after: str
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -291,13 +302,14 @@ def ci_only_update(files):
     return len(versions) == 1 and None not in versions
 
 
-def decision(github, pr, base):
+def decision(github, pr, base, files=None):
     if hold := policy_hold(pr):
         return hold
     number, head = pr["number"], pr["head"]["sha"]
     if not approval(github, number, head, base):
         return "awaiting current CI and security approval"
-    files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+    if files is None:
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
     if not ci_only_update(files):
         return "human review (no verified workload rollout in pilot)"
     return merge_readiness(github, pr, base)
@@ -311,6 +323,28 @@ def merge_readiness(github, pr, base):
     if comparison["merge_base_commit"]["sha"] != base or comparison["behind_by"] != 0:
         return "awaiting rebase onto the verified branch"
     return "eligible"
+
+
+def equivalent_chart(files):
+    if len(files) != 1 or files[0].get("status") != "modified":
+        return None
+    file = files[0]
+    profile = EQUIVALENT_CHARTS.get(file["filename"])
+    changes = [line for line in (file.get("patch") or "").splitlines() if line.startswith(("+", "-"))]
+    if not profile or len(changes) != 2 or not (changes[0].startswith("-") and changes[1].startswith("+")):
+        return None
+    old, new = map(CHART_VERSION_LINE.fullmatch, changes)
+    if not old or not new:
+        return None
+    before, after = (tuple(map(int, match.groups()[1:])) for match in (old, new))
+    if before[0] == after[0] and after > before:
+        return ChartUpdate(profile, old[1], new[1])
+
+
+def previous_regression(github, pr):
+    ref = quote(OWNER + ":" + pr["head"]["ref"], safe="")
+    return any(prior.get("merged_at") and any(label["name"] == "rollout-regression" for label in prior["labels"])
+               for prior in github.pages(f"{SOURCE}/pulls?state=closed&head={ref}"))
 
 
 def classify(github, pr, base):
@@ -330,9 +364,17 @@ def classify(github, pr, base):
         if not trusted_origin(current) or current["state"] != "open" or current["head"]["sha"] != head:
             return "review pending (PR changed)", None
         return merge_readiness(github, current, base), profile
-    if not any(label["name"] == "manual-review" for label in pr["labels"]):
-        return decision(github, pr, base), None
     files = list(github.pages(f"{SOURCE}/pulls/{pr['number']}/files"))
+    if chart := equivalent_chart(files):
+        if previous_regression(github, pr):
+            return "human review (previous rollout regression for this Renovate branch)", None
+        if workload_preflight(github, pr, base) != chart.profile:
+            return "review pending (equivalent chart render and current CI)", None
+        if not approval(github, pr["number"], pr["head"]["sha"], base):
+            return "awaiting current CI and security approval", None
+        return merge_readiness(github, pr, base), chart
+    if not any(label["name"] == "manual-review" for label in pr["labels"]):
+        return decision(github, pr, base, files), None
     paths = {file["filename"] for file in files if file["status"] == "modified"}
     if len(paths) != len(files):
         return "review pending (unsupported file changes)", None
@@ -362,6 +404,169 @@ def strict_branch_checks(github):
     return any(rule.get("type") == "required_status_checks" and
                (rule.get("parameters") or {}).get("strict_required_status_checks_policy") is True
                for rule in rules)
+
+
+def commit(github, revision):
+    if not SHA.fullmatch(revision):
+        raise APIError("Invalid recovery revision")
+    return github.request(f"{SOURCE}/git/commits/{revision}")
+
+
+def owner_comment(github, number, marker, create=False):
+    endpoint = f"{SOURCE}/issues/{number}/comments"
+    if any(item["user"]["login"].casefold() == OWNER.casefold() and item["body"] == marker
+           for item in github.pages(endpoint)):
+        return True
+    if create:
+        github.request(endpoint, {"body": marker})
+    return False
+
+
+def rollout_marker(head, base):
+    return f"<!-- cluster-maintainer:rollout:{head}:{base} -->"
+
+
+def revert_tree(github, failed, baseline=None):
+    parents = commit(github, failed)["parents"]
+    if len(parents) != 1 or (baseline and parents[0]["sha"] != baseline):
+        raise APIError("Recovery requires a squash commit on the verified baseline")
+    return commit(github, parents[0]["sha"])["tree"]["sha"]
+
+
+def prepare_revert(github, pr, failed, audit, baseline=None):
+    number = pr["number"]
+    if branch_head(github) != failed or not strict_branch_checks(github):
+        return
+    tree = revert_tree(github, failed, baseline)
+    ref = f"cluster-maintainer/revert-{number}-{failed}"
+    head = quote(OWNER + ":" + ref, safe="")
+    if list(github.pages(f"{SOURCE}/pulls?state=all&head={head}")):
+        return
+    refs = github.request(f"{SOURCE}/git/matching-refs/heads/{ref}")
+    existing = next((item["object"]["sha"] for item in refs
+                     if item["ref"] == f"refs/heads/{ref}"), None)
+    if existing:
+        old = commit(github, existing)
+        if old["tree"]["sha"] != tree or [item["sha"] for item in old["parents"]] != [failed]:
+            raise APIError("Existing recovery branch differs from the exact inverse")
+    else:
+        revert = github.request(f"{SOURCE}/git/commits", {
+            "message": f"Revert failed Renovate rollout #{number}",
+            "tree": tree, "parents": [failed],
+        })
+        github.request(f"{SOURCE}/git/refs", {"ref": f"refs/heads/{ref}", "sha": revert["sha"]})
+    if branch_head(github) != failed:
+        return
+    recovery = github.request(f"{SOURCE}/pulls", {
+        "title": f"Revert failed Renovate rollout #{number}", "head": ref, "base": BRANCH,
+        "body": (f"Restores the Git tree before #{number} after a confirmed rollout regression. "
+                 "Required CI and current-branch merge protection still apply."),
+    })
+    audit.record(number, pr["head"]["sha"], failed, f"revert PR #{recovery['number']} opened")
+
+
+def recovery_context(github, pr):
+    match = REVERT_REF.fullmatch(pr["head"].get("ref", ""))
+    if not match or pr["user"]["login"].casefold() != OWNER.casefold() or (
+        (pr["head"]["repo"] or {}).get("full_name", "").casefold() != REPO.casefold()
+    ):
+        return None
+    number, failed = int(match[1]), match[2]
+    original = github.request(f"{SOURCE}/pulls/{number}")
+    if (not trusted_origin(original) or not original.get("merged") or original["merge_commit_sha"] != failed
+            or "rollout-regression" not in {label["name"] for label in original["labels"]}):
+        return None
+    files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+    chart = equivalent_chart(files)
+    if not chart:
+        return None
+    expected_tree = revert_tree(github, failed)
+    head = commit(github, pr["head"]["sha"])
+    if head["tree"]["sha"] != expected_tree or [item["sha"] for item in head["parents"]] != [failed]:
+        return None
+    return original, chart, failed, expected_tree, files
+
+
+def verify_restoration(github, revert, original, chart, revision, expected_tree, audit):
+    number = original["number"]
+    marker = f"<!-- cluster-maintainer:restored:{revision} -->"
+    if owner_comment(github, revert["number"], marker):
+        return True
+    if commit(github, revision)["tree"]["sha"] != expected_tree or not node_exporter.verify_rollout(
+        revision, chart.before, None, profile=chart.profile,
+    ):
+        audit.record(number, original["head"]["sha"], revision, "revert restoration unverified")
+        return False
+    owner_comment(github, revert["number"], marker, create=True)
+    audit.record(number, original["head"]["sha"], revision, "rollout restored", revision)
+    return True
+
+
+def reconcile_recovery(github, candidates, base, audit):
+    pending = [pr for pr in candidates if REVERT_REF.fullmatch(pr["head"].get("ref", ""))]
+    if pending:
+        if len(pending) != 1 or not (context := recovery_context(github, pending[0])):
+            raise APIError("Recovery PR needs operator review")
+        original, chart, failed, tree, files = context
+        pr = github.request(f"{SOURCE}/pulls/{pending[0]['number']}")
+        if base != failed or pr["draft"] or pr["state"] != "open" or pr["head"]["sha"] != pending[0]["head"]["sha"]:
+            audit.record(original["number"], original["head"]["sha"], base, "revert needs operator review")
+            return True
+        head = pr["head"]["sha"]
+        workflows = required_workflows({entry["filename"] for entry in files})
+        runs = github.pages(f"{SOURCE}/actions/runs?event=pull_request&head_sha={head}", "workflow_runs")
+        latest = latest_runs(
+            (name, run) for name, run in matching_runs(runs, workflows, REPO, BRANCH, pr["number"], head)
+            if any(item["number"] == pr["number"] and item["base"].get("sha") == base
+                   for item in run["pull_requests"])
+        )
+        if (set(latest) != workflows or any(run.get("status") != "completed" or run.get("conclusion") != "success"
+                                           for run in latest.values())
+                or not strict_branch_checks(github) or merge_readiness(github, pr, base) != "eligible"
+                or branch_head(github) != failed):
+            return True
+        result = github.request(f"{SOURCE}/pulls/{pr['number']}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
+        if not result.get("merged"):
+            raise APIError("GitHub did not accept the recovery merge")
+        verify_restoration(github, pr, original, chart, result["sha"], tree, audit)
+        return True
+
+    for associated in github.pages(f"{SOURCE}/commits/{base}/pulls"):
+        if not associated.get("merged_at") or associated.get("merge_commit_sha") != base:
+            continue
+        if REVERT_REF.fullmatch(associated["head"].get("ref", "")):
+            if not (context := recovery_context(github, associated)):
+                raise APIError("Merged recovery PR needs operator review")
+            original, chart, _, tree, _ = context
+            return not verify_restoration(github, associated, original, chart, base, tree, audit)
+        if not trusted_origin(associated):
+            continue
+        number, head = associated["number"], associated["head"]["sha"]
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        if not (chart := equivalent_chart(files)):
+            continue
+        parents = commit(github, base)["parents"]
+        if len(parents) != 1 or not owner_comment(github, number, rollout_marker(head, parents[0]["sha"])):
+            continue
+        if node_exporter.snapshot(base, chart.after, chart.profile):
+            return False
+        original = github.request(f"{SOURCE}/pulls/{number}")
+        if prepare_chart_recovery(github, original, base, chart, audit, parents[0]["sha"]):
+            return True
+        audit.record(number, head, base, "waiting for chart rollout or operator review")
+        return True
+    return False
+
+
+def prepare_chart_recovery(github, pr, failed, chart, audit, baseline=None):
+    if not node_exporter.upgrade_failed(failed, chart.after, chart.profile):
+        return False
+    time.sleep(20)
+    if not node_exporter.upgrade_failed(failed, chart.after, chart.profile) or branch_head(github) != failed:
+        return False
+    github.request(f"{SOURCE}/issues/{pr['number']}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
+    prepare_revert(github, pr, failed, audit, baseline)
+    return True
 
 
 def workload_preflight(github, pr, base):
@@ -513,7 +718,10 @@ def reconcile(github, audit, mode, feedback=None):
     seen = set()
     decisions = {}
     retries = CIRetries(github) if mode == "merge" else None
-    for candidate in github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"):
+    candidates = list(github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"))
+    if mode == "merge" and feedback and reconcile_recovery(github, candidates, base, audit):
+        return
+    for candidate in candidates:
         if not trusted_origin(candidate):
             continue
         number = candidate["number"]
@@ -558,11 +766,14 @@ def reconcile(github, audit, mode, feedback=None):
             if feedback:
                 feedback.sync(current, hold)
             continue
+        chart = version if isinstance(version, ChartUpdate) else None
         workload = version in approved_rollout.IMAGES
         images = (approved_rollout.snapshot(version, base) if workload
+                  else node_exporter.snapshot(base, chart.before, chart.profile) if chart
                   else node_exporter.snapshot(base) if version else None)
         if version and not images:
-            hold = f"waiting for healthy {version if workload else 'node-exporter'} baseline"
+            target = chart.profile if chart else version if workload else "node-exporter"
+            hold = f"waiting for healthy {target} baseline"
             audit.record(number, head, base, hold)
             if feedback:
                 feedback.sync(current, hold)
@@ -578,6 +789,10 @@ def reconcile(github, audit, mode, feedback=None):
                 continue
             if branch_head(github) != base:
                 continue
+        if chart:
+            owner_comment(github, number, rollout_marker(head, base), create=True)
+            if branch_head(github) != base:
+                continue
         audit.record(number, head, base, "merge requested")
         merged = github.request(f"{pull}/{number}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
         if not merged.get("merged"):
@@ -585,10 +800,16 @@ def reconcile(github, audit, mode, feedback=None):
         if version:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
             verified = (approved_rollout.verify_rollout(version, merged["sha"]) if workload
+                        else node_exporter.verify_rollout(merged["sha"], chart.after, images,
+                                                          profile=chart.profile) if chart
                         else node_exporter.verify_rollout(merged["sha"], version, images))
             if not verified:
                 audit.record(number, head, base, "rollout verification failed", merged["sha"])
-                if workload:
+                if chart and not prepare_chart_recovery(github, current, merged["sha"], chart, audit, base):
+                    github.request(f"{SOURCE}/issues/{number}/labels", {
+                        "labels": ["rollout-regression", REVIEW_LABEL],
+                    })
+                elif workload:
                     github.request(f"{SOURCE}/issues/{number}/labels", {"labels": ["rollout-regression"]})
                 raise APIError("Workload rollout did not verify")
             audit.record(number, head, base, "rollout verified", merged["sha"])

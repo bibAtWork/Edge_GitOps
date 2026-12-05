@@ -21,6 +21,7 @@ with patch.object(sys, "path", [str(MODULE.parent), str(Path(__file__).resolve()
 
 HEAD = "a" * 40
 BASE = "b" * 40
+FAILED = "c" * 40
 
 
 def renovate_pr():
@@ -34,6 +35,105 @@ def renovate_pr():
         "draft": False,
         "mergeable_state": "clean",
     }
+
+
+def zot_patch():
+    return {"filename": next(iter(worker.EQUIVALENT_CHARTS)), "status": "modified",
+            "patch": "@@ -10,7 +10,7 @@\n-      version: 0.1.135\n+      version: 0.1.136"}
+
+
+class AdaptiveRolloutTest(unittest.TestCase):
+    def test_equivalent_chart_accepts_only_a_forward_same_major_version_change(self):
+        tile = zot_patch()
+        self.assertEqual(worker.equivalent_chart([tile]), worker.ChartUpdate("zot", "0.1.135", "0.1.136"))
+        for unsafe in (tile["patch"].replace("0.1.136", "1.0.0"), tile["patch"] + "\n+  extra: true"):
+            self.assertIsNone(worker.equivalent_chart([tile | {"patch": unsafe}]))
+
+    @patch.object(worker, "workload_preflight")
+    @patch.object(worker, "previous_regression", return_value=True)
+    def test_recreated_renovate_branch_remains_held_after_a_regression(self, _previous, preflight):
+        github = Mock()
+        github.pages.return_value = [zot_patch()]
+        outcome, version = worker.classify(github, renovate_pr(), BASE)
+        self.assertIn("previous rollout regression", outcome)
+        self.assertIsNone(version)
+        preflight.assert_not_called()
+
+    @patch.object(worker, "prepare_revert")
+    @patch.object(worker, "branch_head", return_value=FAILED)
+    @patch.object(worker.time, "sleep")
+    @patch.object(worker.node_exporter, "upgrade_failed", side_effect=[True, False])
+    def test_transient_failure_does_not_prepare_a_revert(self, _failed, _sleep, _branch_head, revert):
+        github = Mock()
+        chart = worker.equivalent_chart([zot_patch()])
+        self.assertFalse(worker.prepare_chart_recovery(github, renovate_pr(), FAILED, chart, Mock(), BASE))
+        revert.assert_not_called()
+        github.request.assert_not_called()
+
+    @patch.object(worker, "branch_head", return_value=FAILED)
+    @patch.object(worker, "strict_branch_checks", return_value=True)
+    @patch.object(worker, "commit")
+    def test_prepared_revert_is_a_child_of_the_failed_commit_with_the_original_tree(self, commit, _strict, _branch):
+        tree = {"sha": "d" * 40}
+        commit.side_effect = [{"parents": [{"sha": BASE}]}, {"tree": tree}]
+        github = Mock()
+        github.pages.return_value = []
+        github.request.side_effect = [[], {"sha": HEAD}, {}, {"number": 124}]
+        worker.prepare_revert(github, renovate_pr(), FAILED, Mock(), BASE)
+        args = github.request.call_args_list[1].args
+        self.assertEqual(args[0], f"{worker.SOURCE}/git/commits")
+        self.assertEqual(args[1]["tree"], tree["sha"])
+        self.assertEqual(args[1]["parents"], [FAILED])
+        self.assertEqual(github.request.call_args.args[1]["base"], worker.BRANCH)
+
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_base_movement_stops_revert_preparation(self, _branch):
+        github = Mock()
+        worker.prepare_revert(github, renovate_pr(), FAILED, Mock(), BASE)
+        github.request.assert_not_called()
+
+    @patch.object(worker, "verify_restoration")
+    @patch.object(worker, "branch_head", return_value=FAILED)
+    @patch.object(worker, "merge_readiness", return_value="eligible")
+    @patch.object(worker, "strict_branch_checks", return_value=True)
+    @patch.object(worker, "recovery_context")
+    def test_revert_waits_for_every_required_workflow_before_exact_head_merge(
+        self, context, _strict, _readiness, _branch, restored,
+    ):
+        original = renovate_pr()
+        chart = worker.equivalent_chart([zot_patch()])
+        context.return_value = original, chart, FAILED, "d" * 40, [zot_patch()]
+        github = Mock()
+        ref = f"cluster-maintainer/revert-123-{FAILED}"
+        pr = renovate_pr() | {"number": 124, "head": {"ref": ref, "sha": HEAD}}
+        workflow_names = worker.required_workflows([zot_patch()["filename"]])
+        runs = [{
+            "id": index, "run_attempt": 1, "event": "pull_request",
+            "path": ".github/workflows/" + name, "head_sha": HEAD,
+            "status": "completed", "conclusion": "success",
+            "head_repository": {"full_name": worker.REPO},
+            "pull_requests": [{"number": 124, "base": {"ref": worker.BRANCH, "sha": FAILED}, "head": {"sha": HEAD}}],
+        } for index, name in enumerate(sorted(workflow_names))]
+        github.request.return_value = pr
+        github.pages.return_value = runs[:-1]
+        self.assertTrue(worker.reconcile_recovery(github, [pr], FAILED, Mock()))
+        restored.assert_not_called()
+        github.request.assert_called_once()
+        github.pages.return_value = runs
+        github.request.side_effect = [pr, {"merged": True, "sha": BASE}]
+        self.assertTrue(worker.reconcile_recovery(github, [pr], FAILED, Mock()))
+        github.request.assert_called_with(f"{worker.SOURCE}/pulls/124/merge",
+                                          {"sha": HEAD, "merge_method": "squash"}, "PUT")
+        restored.assert_called_once()
+
+    @patch.object(worker, "recovery_context")
+    def test_open_pr_associated_with_its_base_cannot_count_as_a_merged_revert(self, context):
+        github = Mock()
+        associated = {"head": {"ref": f"cluster-maintainer/revert-123-{FAILED}"},
+                      "merged_at": None, "merge_commit_sha": BASE}
+        github.pages.return_value = [associated]
+        self.assertFalse(worker.reconcile_recovery(github, [], BASE, Mock()))
+        context.assert_not_called()
 
 
 class ProjectTest(unittest.TestCase):

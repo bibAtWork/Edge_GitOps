@@ -33,6 +33,35 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: renovate-maintainer-rollout-reader
+  namespace: zot
+rules:
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    resourceNames: [zot]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [zot]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: zot
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
   namespace: monitoring-agents
 rules:
   - apiGroups: [helm.toolkit.fluxcd.io]

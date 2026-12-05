@@ -23,6 +23,7 @@ CHARTS = {
                      "https://kubernetes-sigs.github.io/external-dns/"),
     "node-exporter": (f"{INFRA}/35-node-exporter/helmrelease.yaml",
                       "https://prometheus-community.github.io/helm-charts"),
+    "zot": (f"{INFRA}/12-zot/operator/helmrelease.yaml", "https://zotregistry.dev/helm-charts"),
 }
 IMAGES = {
     "dagster": (("Deployment", DAGSTER, ("prepare-home", "web", "daemon"), "docker.io/dagster/dagster-k8s"),),
