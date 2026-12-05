@@ -1,0 +1,36 @@
+name: Renovate default-branch sync
+
+# Renovate reads renovate.json from the DEFAULT branch (main), while Flux deploys
+# ops/talos_linux. A manager added only here never takes effect -- the Longhorn
+# image fallback, the Grafana chart manager and the kuberlr-kubectl manager sat
+# in that state, untracked, while the Renovate dashboard said nothing.
+#
+# Deliberately not a pull_request check: a PR that edits renovate.json cannot be
+# satisfied before it merges, because main can only be updated afterwards. It runs
+# after every push that touches the file, and daily, and goes red until the two
+# match. Making ops/talos_linux the default branch removes the need for this.
+on:
+  push:
+    branches: [ops/talos_linux]
+    paths: [renovate.json, .github/workflows/renovate-default-branch-sync.yml]
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: renovate.json matches the default branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ops/talos_linux
+          fetch-depth: 1
+      - name: Fetch the default branch
+        run: git fetch --depth=1 origin main:refs/remotes/origin/main
+      - name: Compare
+        run: python3 scripts/ci/renovate_default_branch_sync.py --ref origin/main
