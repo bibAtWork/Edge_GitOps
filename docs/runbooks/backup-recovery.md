@@ -89,7 +89,10 @@ total loss, the unit of recovery is a daily point.
 ### Stalled recovery workflows
 
 The `recovery-point-run` mutex lets one recovery point run at a time, including
-catch-up and manual runs. Each admitted workflow has six hours to finish,
+catch-up and manual runs. A recovery workflow runs one task pod at a time.
+Scheduled recovery points have priority 10 and enter ahead of queued catch-up
+runs at priority 0. A running workflow finishes before the next acquires the
+mutex. Each admitted workflow has six hours to finish,
 including any wait for the separate local repository initialization mutex. If
 several applications wait, check the holder in each workflow's
 `.status.synchronization.mutex` and inspect its pods. A terminal holder can
@@ -100,6 +103,28 @@ When the holder's pods are terminal, stop the single workflow with Argo's
 Confirm the waiting workflows resume, then check for a fresh `VALIDATED` record
 and a separate offsite verification. A backlog run can finish today and still
 carry an older recovery-point timestamp.
+
+### Checking recovery I/O
+
+In Grafana Explore, cover the actual start and finish times of the recovery
+and promotion workflows. Start with these VictoriaMetrics queries on the
+single-node profile. Update the device selector if the system disk changes.
+
+```promql
+100 * rate(node_disk_io_time_seconds_total{device="sda"}[5m])
+```
+
+```promql
+1000 * histogram_quantile(0.99,
+  sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[5m])))
+```
+
+The queries show disk utilization in percent and WAL fsync p99 in milliseconds.
+Compare peak latency with the 500 ms alert threshold. Check API readiness, the
+six validated recovery points, and the nine offsite verification timestamps.
+Use the screener backup, staging, upload, and restore task durations to find the
+step that coincides with any remaining latency spike. Record the results against
+the [recovery I/O backlog item](../backlog.md#verify-recovery-io-after-throttling).
 
 ## A2. Choosing a point
 
