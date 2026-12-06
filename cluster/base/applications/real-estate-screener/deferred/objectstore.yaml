@@ -18,6 +18,13 @@ spec:
       secretAccessKey:
         name: recovery-object-store
         key: secret_access_key
+    data:
+      # Reduce the bytes written to SeaweedFS and copied by recovery-point.
+      compression: lz4
+      # Use one uploader capped at 16 MiB/s to reduce contention with etcd.
+      jobs: 1
+      additionalCommandArgs:
+        - "--max-bandwidth=16777216"
     wal:
       compression: gzip
   instanceSidecarConfiguration:
