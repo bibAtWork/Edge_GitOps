@@ -1,5 +1,10 @@
 # Upgrade controller settings and kubectl compatibility
 
+Scheduled upgrade Plans are held during the NVMe cutover. Their selectors
+require `talos.homelab/storage-cutover-ready=true`. After the cutover passes
+its backup and API health checks, remove this temporary selector from all
+three scheduled Plans in a single PR. The regular upgrade gates then apply.
+
 The controller in `cattle-system` reads `system-upgrade-controller-config` only
 when its Pod starts. Flux can apply a ConfigMap change without disturbing an
 upgrade Plan. Restart the Deployment separately, in a staffed maintenance
