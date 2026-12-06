@@ -25,6 +25,8 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    # Scheduled recovery points go ahead of queued catch-up runs (priority 0).
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
@@ -46,6 +48,7 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
@@ -165,6 +168,7 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
@@ -186,6 +190,7 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
@@ -379,6 +384,7 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
@@ -424,6 +430,7 @@ spec:
   successfulJobsHistoryLimit: 7
   failedJobsHistoryLimit: 7
   workflowSpec:
+    priority: 10
     workflowTemplateRef:
       name: recovery-point
     arguments:
