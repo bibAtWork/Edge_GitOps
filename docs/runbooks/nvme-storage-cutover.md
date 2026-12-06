@@ -41,11 +41,24 @@ live data has been staged on the correct filesystems. [Talos user volumes](https
    sparse-file, hard-link, ownership, permissions, ACL, and xattr preservation.
    Verify byte hashes, file counts, and the Longhorn disk UUID before promoting
    the staged directories to their final paths. Retain the source copies.
-3. Apply the validated machine config in the staffed reboot window once both
-   targets contain their verified copies. Both child mounts become visible at
-   that reboot. Start and check the storage subsystems in order before resuming
-   application writes. Check the API, the backing devices of real workload
-   files, Longhorn disk and volume health, and a SeaweedFS object read and write.
+3. Use a strategic merge patch against the running machine config in the
+   staffed reboot window once both targets contain their verified copies. Save
+   the following patch outside the repository and preview it with `talosctl
+   patch machineconfig --dry-run --patch @<patch-file>`. The live preview on
+   2026-12-06 removed two entries for the same legacy parent bind. Check the
+   preview again before staging the patch with `--mode staged` and rebooting.
+
+   ```yaml
+   machine:
+     kubelet:
+       extraMounts:
+         $patch: delete
+   ```
+
+   Both child mounts become visible at that reboot. Start and check the storage
+   subsystems in order before resuming application writes. Check the API, the
+   backing devices of real workload files, Longhorn disk and volume health,
+   and a SeaweedFS object read and write.
 4. If verification fails before write traffic resumes, restore the previous
    mount layout and bring up the preserved sources. If new writes have reached
    the destinations, quiesce again and reconcile those writes before moving
