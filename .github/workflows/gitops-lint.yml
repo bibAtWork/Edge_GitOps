@@ -37,7 +37,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install YAML parser
-        run: pip install --quiet pyyaml==6.0.3
+        run: pip install --quiet pyyaml==6.0.4
       - name: Inspect bundled kubectl against current and target API versions
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
@@ -130,7 +130,7 @@ jobs:
         run: |
           curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz -C /tmp linux-amd64/helm
           sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
-          pip install --quiet pyyaml==6.0.3
+          pip install --quiet pyyaml==6.0.4
       - name: Verify cross-resource RBAC, Flux inventory, telemetry and application contracts
         run: python3 scripts/ci/platform_contracts.py
       - name: Install the pinned Kyverno CLI
@@ -191,7 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install parser used by image compatibility tests
-        run: pip install --quiet pyyaml==6.0.3
+        run: pip install --quiet pyyaml==6.0.4
       - name: Run the unit tests for scripts/ci
         run: python3 -m unittest discover -s scripts/ci/tests -v
       - name: Test CAO PR selection and merge gates

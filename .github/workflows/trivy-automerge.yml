@@ -131,7 +131,7 @@ jobs:
           helm version --short
 
       - name: Install PyYAML
-        run: pip install --quiet "pyyaml==6.0.3"
+        run: pip install --quiet "pyyaml==6.0.4"
 
       # ── Resolve every changed image, then decide ─────────────────────────────
       #
