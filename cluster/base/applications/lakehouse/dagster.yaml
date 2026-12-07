@@ -167,6 +167,8 @@ spec:
                 path: lakehouse/assets/screener_backfill.py
               - key: dedup.py
                 path: lakehouse/dedup.py
+              - key: offers.py
+                path: lakehouse/offers.py
               - key: enrichment.py
                 path: lakehouse/enrichment.py
         - name: dagster-config
