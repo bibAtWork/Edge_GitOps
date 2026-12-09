@@ -2,6 +2,6 @@
   "name": "edge-gitops-renovate-coverage",
   "private": true,
   "dependencies": {
-    "renovate": "45.17.1"
+    "renovate": "45.18.2"
   }
 }
