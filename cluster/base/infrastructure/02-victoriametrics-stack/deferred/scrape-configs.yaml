@@ -46,6 +46,7 @@ spec:
   podMetricsEndpoints:
     - port: metrics
       path: /metrics
+      max_scrape_size: 32MiB
 ---
 # Scrape Argo's controller outcomes, including Workflows that fail before a pod
 # is created. The cluster-wide monitoring policy already permits vmagent to
@@ -65,10 +66,7 @@ spec:
   podMetricsEndpoints:
     - port: metrics
       path: /metrics
-      # Argo serves this port over TLS with an ephemeral self-signed cert.
-      scheme: https
-      tlsConfig:
-        insecureSkipVerify: true
+      scheme: http
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMPodScrape
@@ -328,3 +326,22 @@ spec:
       relabelConfigs:
         - targetLabel: job
           replacement: cloudnative-pg
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: apiserver-response-errors
+  namespace: monitoring
+spec:
+  groups:
+    - name: apiserver-response-errors
+      rules:
+        - alert: KubeAPIServerHighErrorRate
+          expr: >-
+            sum(rate(apiserver_request_total{job="apiserver",code=~"5.."}[5m]))
+            / sum(rate(apiserver_request_total{job="apiserver"}[5m])) > 0.01
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: More than one percent of API requests return server errors
