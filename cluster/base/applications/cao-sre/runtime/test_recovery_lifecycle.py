@@ -160,6 +160,23 @@ class RecoveryLifecycleTests(unittest.TestCase):
         self.assertEqual(verified_prior_causes("web-functionality", kind="infra"), [])
 
 
+class VerificationMetricTests(unittest.TestCase):
+    def test_counts_by_crew_and_status_without_incident_ids(self):
+        import metrics
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / f"{SCREENER}.json").write_text(json.dumps({"status": "recurred", "recovered": True}))
+            (root / f"{INFRA}.json").write_text(json.dumps({"recovered": True}))
+            (root / "stray.json").write_text("{}")
+            with patch.object(metrics, "RECOVERY", root), \
+                    patch.object(metrics, "QUEUE", root / "absent"):
+                text = metrics.snapshot()
+        self.assertIn('cao_sre_rca_verifications{crew="screener",status="recurred"} 1', text)
+        self.assertIn('cao_sre_rca_verifications{crew="infra",status="recovered"} 1', text)
+        self.assertIn('cao_sre_rca_verifications{crew="infra",status="durable"} 0', text)
+        self.assertNotIn("aabbccdd", text)
+
+
 class VerificationOutcomeTests(unittest.TestCase):
     def test_verification_is_posted_once_against_the_incident_session(self):
         with patch("native_learning.urllib.request.urlopen", side_effect=[
