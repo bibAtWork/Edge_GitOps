@@ -303,6 +303,16 @@ spec:
               $1 == k { printf "%.0f", bytes($2); found = 1 } END { if (!found) exit 1 }'; }
             FMAX="$(lim forget-max)" && PMAX="$(lim forget-plan-max)" && LPCT="$(lim forget-loss-percent)" && LFLOOR="$(lim forget-loss-floor)" \
               || { echo "the policy lacks a forget-* limit; refusing to thin without one"; exit 1; }
+            # Temporary AWS count allowance expires after Sunday (UTC).
+            # Never change the oldest-first per-run cap or the byte guard.
+            if [ "$REPO" = aws ]; then
+              TODAY="$(date -u +%Y%m%d)"
+              UNTIL="$(lim aws-catchup-until)" || UNTIL=0
+              if [ "$TODAY" -ge 20261218 ] && [ "$TODAY" -le "$UNTIL" ]; then
+                PMAX="$(lim aws-catchup-plan-max)" || exit 1
+                echo "AWS catch-up plan ceiling $PMAX through $UNTIL"
+              fi
+            fi
             [ "$FMAX" -le "$PMAX" ] \
               || { echo "forget-max $FMAX exceeds forget-plan-max $PMAX; refusing an invalid policy"; exit 1; }
             REFUSE=""

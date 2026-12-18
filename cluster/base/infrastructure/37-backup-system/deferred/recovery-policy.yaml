@@ -135,6 +135,10 @@ data:
     # every staged batch independently.
     forget-max          12
     forget-plan-max     24
+    # Dec 18 AWS dry run found up to 26 candidates after missed Sundays.
+    # Allow two daily promotions through Sunday. Only the plan count changes.
+    aws-catchup-plan-max 28
+    aws-catchup-until    20261220
     forget-loss-percent 20
     forget-loss-floor   1GiB
 
