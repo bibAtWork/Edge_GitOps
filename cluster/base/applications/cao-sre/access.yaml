@@ -189,6 +189,26 @@ spec:
             - port: '8428'
               protocol: TCP
 ---
+# The paired CAO egress rule restricts HTTP to one fixed count query.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vlsingle-cao-sre-read
+  namespace: monitoring
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: vlsingle
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: cao-sre
+            app: cao-sre
+      toPorts:
+        - ports:
+            - port: '9428'
+              protocol: TCP
+---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
