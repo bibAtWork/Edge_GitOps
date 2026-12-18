@@ -12,6 +12,7 @@ from pathlib import Path
 from crew_handoff import HandoffError, RUN_DEADLINE, checked_handoff, outcome
 from screener_context import validate_packet as validate_screener_packet
 from infra_context import validate_packet as validate_infra_packet
+from recovery import flush_pending
 
 # Preserve the existing screener validator hook used by controller tests.
 validate_packet = validate_screener_packet
@@ -253,6 +254,12 @@ def main():
             save(path, record)
             if record.get("state") == "running":
                 active = 1
+        try:
+            # Runs detached from CAO's flow call, so posting to CAO cannot
+            # block the server that is waiting for a gate script.
+            flush_pending()
+        except Exception as exc:  # Learning is advisory; never block the queue.
+            print(f"verification outcome delivery failed: {type(exc).__name__}", file=sys.stderr)
     print(json.dumps({"execute": False, "output": {}}))
 
 
