@@ -169,6 +169,57 @@ alerting:
               group_interval: 10m
               repeat_interval: 6h
             isPaused: false
+          - uid: paperless-unavailable
+            title: PaperlessUnavailable
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 1800
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'max(kube_deployment_spec_replicas{namespace="paperless",deployment="paperless-ngx"}) - max(kube_deployment_status_replicas_available{namespace="paperless",deployment="paperless-ngx"})'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: Paperless has been below desired availability for 15 minutes
+              description: Compare failed probes with rejected Host headers and the configured public URL.
+            labels:
+              severity: warning
+              namespace: paperless
+            notification_settings:
+              receiver: Telegram + CAO
+              group_by: [alertname]
+              group_wait: 1m
+              group_interval: 10m
+              repeat_interval: 6h
+            isPaused: false
       # OTel's Prometheus exporter maps the canary's unit "1" gauge to
       # platform_canary_synthetic_success_ratio. The old VMRule queried
       # the unexported name and could not notify through blackholed vmalert.

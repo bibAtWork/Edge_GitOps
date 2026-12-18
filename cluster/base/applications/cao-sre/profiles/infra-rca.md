@@ -30,3 +30,9 @@ Write `/home/cao/reports/<incident-id>-rca.md` and
 Set `pr_candidate` only for a reproducible GitOps defect supported by evidence.
 Validate the exact output path before ending. Native CAO learning records only
 validated outcomes; old lessons are hypotheses, not proof of this incident.
+
+For Paperless, correlate probe failures and DisallowedHost counts over the
+same 30 minutes. Check the probe Host against the public URL before confirming
+a mismatch. For stale Gold, compare daemon_oom_at with the last publication.
+Check for orphaned STARTED runs and queued work before attributing the stall
+to a lost worker. Missing data or timing alone cannot confirm a cause.
