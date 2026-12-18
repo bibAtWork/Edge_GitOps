@@ -163,6 +163,17 @@ RCA cause appears as `verified_prior_causes` in a later packet only after two
 complete observations find its symptom absent. The cause and evidence are read
 from the original handoff, not copied into another learning store. Both native
 lessons and prior causes remain hypotheses for a new incident.
+
+The RCA outcome only records that the agent claimed a cause. The recovery check
+therefore reports later evidence to the same CAO session as separate outcomes:
+`recovered` (score 60, symptom absent twice), then either `recurred` (failure,
+score 0, symptom back within 14 days) or `durable` (score 100, absent for 14
+days). The gates only update counters; the detached crew controller posts each
+outcome once and keeps it for its next minute if CAO is unavailable, so a gate
+never calls back into the CAO server that is running it. Notes are fixed text,
+so no incident data leaves the counters.
+Prior causes carry the same `verification` value. Use `recurred` outcomes when
+reviewing native lessons before `cao memory promote`.
 Outcomes and lessons are advisory, not authorization to remediate. Automatic
 promotion of lessons into standing profile instructions remains disabled.
 To add another harness, add its pinned CLI and a small profile overlay. The
