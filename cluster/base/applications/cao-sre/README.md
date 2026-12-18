@@ -174,6 +174,15 @@ never calls back into the CAO server that is running it. Notes are fixed text,
 so no incident data leaves the counters.
 Prior causes carry the same `verification` value. Use `recurred` outcomes when
 reviewing native lessons before `cao memory promote`.
+
+Infrastructure RCAs use the same check. Their symptom is the alert name with
+its `application` and `dataset` labels, so a new firing episode of the same
+target counts as a recurrence. Because Grafana repeats a firing notification
+only every six hours, an infrastructure cause counts as recovered only after
+the alert has been absent for an hour across at least two gate ticks. If the
+webhook store cannot be read, the gate does not count anything as absent.
+New infrastructure packets carry `verified_prior_causes` for every affected
+target.
 Outcomes and lessons are advisory, not authorization to remediate. Automatic
 promotion of lessons into standing profile instructions remains disabled.
 To add another harness, add its pinned CLI and a small profile overlay. The

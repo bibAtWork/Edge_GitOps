@@ -102,10 +102,19 @@ def apply_notification(state, payload, timestamp):
     return current
 
 
-def read_state():
+def read_state(strict=False):
+    """Return stored alerts. With strict, raise if the store exists but is unreadable.
+
+    An empty result then reliably means no alert is firing, which the recovery
+    check needs before it may count an alert as absent.
+    """
     try:
         return json.loads(STATE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 

@@ -30,6 +30,12 @@ Write `/home/cao/reports/<incident-id>-rca.md` and
 Set `pr_candidate` only for a reproducible GitOps defect supported by evidence.
 Validate the exact output path before ending. Native CAO learning records only
 validated outcomes; old lessons are hypotheses, not proof of this incident.
+The packet may list `verified_prior_causes` for the same alert target, each
+with `verification` `recovered`, `durable` or `recurred`. Treat them as
+historical context. A `recurred` cause came back after its earlier remedy;
+explain why that remedy was insufficient before proposing it again.
+Set `root_cause_confirmed` only when you name the cause with evidence: the
+crew later checks whether the alert stays resolved and reports the result.
 
 For Paperless, correlate probe failures and DisallowedHost counts over the
 same 30 minutes. Check the probe Host against the public URL before confirming
