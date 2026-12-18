@@ -40,13 +40,24 @@ class InfraAlertTests(unittest.TestCase):
                               "annotations": {"description": "must-not-copy"}}]}
         alert = next(iter(apply_notification({}, notice, 100).values()))
         with patch("infra_context.metric_query", side_effect=[{"gold_published_at_alert": 10},
-                                                              {"gold_published_now": 200}]) as query:
+                                                              {"gold_published_now": 200}, {"daemon_oom_at": 95}]) as query:
             packet = collect(alert)
+        self.assertEqual(packet["daemon_oom_at"], 95)
         self.assertEqual(packet["namespace"], "lakehouse")
         self.assertEqual(packet["gold_publication"], {"threshold_hours": 26,
                          "last_published_at_alert": 10, "last_published_now": 200})
         self.assertEqual(query.call_args_list[0].args[1], 100)
         self.assertNotIn("must-not-copy", json.dumps(packet))
+
+    def test_repeated_paperless_alert_has_one_bounded_packet(self):
+        notice = {"alerts": [{"status": "firing", "fingerprint": "one",
+                              "labels": {"alertname": "PaperlessUnavailable"}}]}
+        state = apply_notification(apply_notification({}, notice, 100), notice, 110)
+        self.assertEqual(len(state), 1)
+        with patch("infra_context.metric_query", return_value={"failed_probes": 12}), \
+                patch("infra_context.rejected_hosts", return_value=15):
+            packet = collect(next(iter(state.values())))
+        self.assertEqual(packet["paperless_30m"], {"failed_probes": 12, "disallowed_host": 15})
 
     def test_one_incident_per_firing_episode(self):
         signal = [{"key": "LonghornDiskNotReady:disk-a",
