@@ -345,10 +345,9 @@ spec:
               fi
             done
 
-            # What both the full plan and this run's staged batch would release
-            # for good: the repository's unique data now, minus what the
-            # snapshots they keep still reference. Measuring both preserves the
-            # anomaly guard while the per-run cap makes convergence bounded.
+            # The full backlog is count-capped above. Only the exact IDs
+            # in /tmp/remove can be forgotten during this run. Re-evaluate
+            # unique bytes against the remaining repository on every run.
             if [ -s /tmp/planned ]; then
               TOTAL="$($R stats --mode raw-data --json --no-lock | grep -o '"total_size":[0-9]*' | cut -d: -f2)"
               $R snapshots --json --no-lock | grep -oE '"id":"[0-9a-f]{64}"' | cut -d'"' -f4 > /tmp/all
@@ -363,13 +362,14 @@ spec:
                 fi
                 # shellcheck disable=SC2046
                 AFTER="$($R stats --mode raw-data --json --no-lock $(cat /tmp/rest) | grep -o '"total_size":[0-9]*' | cut -d: -f2)"
+                [ -n "$TOTAL" ] && [ -n "$AFTER" ] && [ "$TOTAL" -gt 0 ] && [ "$AFTER" -le "$TOTAL" ] \
+                  || { echo "Inconsistent repository statistics; refusing retention"; exit 1; }
                 LOSS=$((TOTAL - AFTER))
                 echo "the $LABEL releases $LOSS of $TOTAL bytes"
                 if awk -v l="$LOSS" -v t="$TOTAL" -v p="$LPCT" -v f="$LFLOOR" 'BEGIN { exit !(l > f && l * 100 > t * p) }'; then
                   REFUSE="$REFUSE; the $LABEL would release $LOSS of $TOTAL bytes, more than forget-loss-percent $LPCT"
                 fi
               }
-              release_guard /tmp/planned "full plan"
               release_guard /tmp/remove "staged batch"
             fi
 
