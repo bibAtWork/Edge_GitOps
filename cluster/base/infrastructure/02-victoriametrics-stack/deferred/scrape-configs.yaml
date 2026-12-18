@@ -46,6 +46,7 @@ spec:
   podMetricsEndpoints:
     - port: metrics
       path: /metrics
+      max_scrape_size: 32MiB
 ---
 # Scrape Argo's controller outcomes, including Workflows that fail before a pod
 # is created. The cluster-wide monitoring policy already permits vmagent to
@@ -65,10 +66,7 @@ spec:
   podMetricsEndpoints:
     - port: metrics
       path: /metrics
-      # Argo serves this port over TLS with an ephemeral self-signed cert.
-      scheme: https
-      tlsConfig:
-        insecureSkipVerify: true
+      scheme: http
 ---
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMPodScrape
