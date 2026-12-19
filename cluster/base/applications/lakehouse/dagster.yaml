@@ -137,8 +137,6 @@ spec:
                   key: api-key
             - name: SCREENER_LLM_MODEL
               value: gemini-3.5-flash-lite
-            - name: SCREENER_LLM_MAX_NEW_CALLS
-              value: '100'
             - name: VM_IMPORT_URL
               value: http://vmsingle-vmstack-victoria-metrics-k8s-stack.monitoring.svc:8428/api/v1/import/prometheus
           resources:
