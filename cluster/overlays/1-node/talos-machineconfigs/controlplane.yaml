@@ -92,19 +92,6 @@ machine:
       imageGCHighThresholdPercent: 65
       imageGCLowThresholdPercent: 55
       imageMaximumGCAge: 168h
-    # Bind-mounts the PARENT of the user volumes, not each volume. With rshared
-    # propagation any number of /var/mnt/* user volumes are carried into the
-    # kubelet container automatically, so adding a disk later needs no change
-    # here. Without this the kubelet cannot see u-longhorn0 or u-seaweedfs at
-    # all, and Longhorn comes up with no disk to schedule on.
-    extraMounts:
-      - destination: /var/mnt
-        type: bind
-        source: /var/mnt
-        options:
-          - bind
-          - rshared
-          - rw
 
   # Longhorn disk discovery. defaultDataPath in the Helm chart is a single
   # cluster-wide string and cannot describe per-node layouts, so labeled-node
