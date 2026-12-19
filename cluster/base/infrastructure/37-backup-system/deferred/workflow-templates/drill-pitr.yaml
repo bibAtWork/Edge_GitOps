@@ -73,7 +73,7 @@ spec:
               labels:
                 recovery-scratch: "true"
             spec:
-              imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3
+              imageName: ghcr.io/cloudnative-pg/postgresql:16.16-minimal-bookworm@sha256:c342ec18acc74d4046fe8cca5313fb89298067451c487e5f387ebcbc6b09937d
               instances: 1
               enablePDB: false
               stopDelay: 30
