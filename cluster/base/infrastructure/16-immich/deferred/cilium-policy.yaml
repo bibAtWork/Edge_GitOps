@@ -53,3 +53,57 @@ spec:
   ingress:
     - fromEndpoints:
         - {}
+---
+# immich-machine-learning downloads its models from Hugging Face. That is the only
+# external dependency in this namespace: the server reaches Keycloak through the
+# gateway (allow-immich-keycloak-egress above), and the database, Valkey and
+# archive pods need none. Before this, a namespace-wide :443 rule gave the photo
+# library's database an exfiltration route to any host.
+#
+# The cache is an empty volume re-filled on demand (see helmrelease.yaml), so a
+# missing host here shows up as a model download failing after a restart.
+# huggingface.co redirects file downloads to hf.co CDN hosts, several labels deep.
+#
+# Not allowed any more: the server's own outbound calls (its release-version
+# check). Immich updates are tracked by Renovate, not by that notice.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-immich-ml-egress
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: machine-learning
+  egress:
+    - toFQDNs:
+        - matchName: huggingface.co
+        - matchPattern: "**.huggingface.co"
+        - matchName: hf.co
+        - matchPattern: "**.hf.co"
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+---
+# L7 DNS is required for Cilium to populate the FQDN cache. The cluster-wide L4
+# DNS allow excludes this namespace so it cannot bypass the DNS proxy.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-dns-proxy-egress
+  namespace: immich
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
