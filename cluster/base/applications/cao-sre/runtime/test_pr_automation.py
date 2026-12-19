@@ -52,6 +52,18 @@ class PRAutomationTests(unittest.TestCase):
                 validate(self.handoff, self.reports)
         self.handoff.write_text(json.dumps(handoff()), encoding="utf-8")
 
+    def test_gate_requires_nonempty_active_status_even_for_confirmed_causes(self):
+        for status in (None, "", "  ", 42, False, " Healthy ", "RESOLVED", "uncertain", "investigating"):
+            with self.subTest(status=status):
+                data = handoff()
+                if status is None:
+                    del data["status"]
+                else:
+                    data["status"] = status
+                self.handoff.write_text(json.dumps(data), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "active problem"):
+                    validate(self.handoff, self.reports)
+
     def test_completed_incident_selected_once_and_old_incident_ignored(self):
         completed = pr_queue.ACTIVATED_AFTER + 3600
         record = {"incident_id": INCIDENT, "state": "completed", "completed_at": completed}

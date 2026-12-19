@@ -14,7 +14,8 @@ def validate(path, report_dir=Path("/reports")):
         raise ValueError("Invalid incident ID")
     if doc.get("schema_version") != 1 or doc.get("stage") != "rca":
         raise ValueError("A version 1 RCA handoff is required")
-    if doc.get("status") in ("healthy", "resolved", "uncertain"):
+    status = doc.get("status")
+    if not isinstance(status, str) or status.strip().casefold() != "active":
         raise ValueError("RCA has no confirmed active problem for a PR")
     if doc.get("root_cause_confirmed") is not True:
         raise ValueError("RCA has no confirmed root cause")
