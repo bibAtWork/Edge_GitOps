@@ -39,6 +39,8 @@ def checked_handoff(incident_id, stage, root=None):
                 or type(handoff.get("pr_candidate")) is not bool):
             raise HandoffError("invalid_rca_fields")
         if handoff["pr_candidate"]:
+            if handoff["status"].strip().casefold() != "active":
+                raise HandoffError("inactive_pr_candidate")
             change = handoff.get("proposed_change")
             if (not handoff["root_cause_confirmed"] or not isinstance(change, str)
                     or len(change.strip()) < 20):
@@ -78,6 +80,9 @@ def run_stage(step, profile, prompt, incident_id, stage, packet_path, validate_p
     instructions = (f" Write the version 1 handoff to {path} and the nonempty report to {report}. "
                     f"Use stage {stage}, the exact incident ID and report path. "
                     "Run the handoff validator and verify both artifacts before ending.")
+    if stage == "rca":
+        instructions += (" Use status active only for a confirmed, ongoing issue. "
+                         "Only active issues qualify for pr_candidate=true.")
     previous = outcome(incident_id, stage, root)
     if previous.get("status") == "failed":
         raise HandoffError(previous["reason"])
