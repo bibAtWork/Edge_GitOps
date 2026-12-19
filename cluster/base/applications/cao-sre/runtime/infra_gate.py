@@ -14,6 +14,7 @@ from crew_controller import QUEUE, enqueue
 from gate import decision
 from infra_context import collect, write_packet
 from recovery_evidence import RULES, alert_age, archive_data, epoch, latest_workflow, match_failure, timeline
+from recovery import infra_signal_key, observe, signal_keys, verified_prior_causes
 
 STATE = Path(os.environ.get("CAO_INFRA_GATE_STATE", "/home/cao/infra-gate-state.json"))
 STATUS = Path(os.environ.get("CAO_INFRA_GATE_STATUS", "/home/cao/infra-gate-status.json"))
@@ -101,6 +102,19 @@ def investigation_packet(signal):
     return packet
 
 
+def active_signal_keys(firing):
+    """Firing infrastructure symptoms, keyed like registered RCA causes."""
+    return {infra_signal_key(alert) for alert in firing.values() if alert.get("alertname") in INFRA}
+
+
+def prior_causes(packet):
+    causes = {}
+    for key in signal_keys(packet, "infra"):
+        for cause in verified_prior_causes(key, kind="infra"):
+            causes.setdefault(cause["incident_id"], cause)
+    return sorted(causes.values(), key=lambda item: item["incident_id"], reverse=True)[:3]
+
+
 def incident_for(signal):
     digest = hashlib.sha256(signal["key"].encode()).hexdigest()[:8]
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(signal["anchor"]))
@@ -111,7 +125,14 @@ def main():
     timestamp = int(time.time())
     status = {"last_attempt": timestamp}
     try:
-        firing = active_alerts(read_state(), timestamp)
+        try:
+            alerts, observable = read_state(strict=True), True
+        except (OSError, ValueError):
+            # A blind gate must not count an alert as absent.
+            alerts, observable = {}, False
+        firing = active_alerts(alerts, timestamp)
+        if observable:
+            observe(active_signal_keys(firing), kind="infra", now=timestamp)
         saved = json.loads(STATE.read_text()) if STATE.exists() else {}
         state = saved["decisions"] if saved.get("schema_version") == 2 else saved
         bindings = {event: binding for event, binding in saved.get("bindings", {}).items()
@@ -121,7 +142,9 @@ def main():
         if selected:
             incident_id = incident_for(selected)
             if not (QUEUE / f"{incident_id}.json").exists():
-                packet = write_packet(investigation_packet(selected), incident_id)
+                packet = investigation_packet(selected)
+                packet["verified_prior_causes"] = prior_causes(packet)
+                packet = write_packet(packet, incident_id)
                 enqueue(incident_id, packet)
             bind(selected, bindings, timestamp)
         STATE.parent.mkdir(parents=True, exist_ok=True)

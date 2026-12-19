@@ -60,3 +60,106 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+          - uid: cao-sre-needs-review
+            title: CaoSreNeedsReview
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 7200
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  # needs_review is terminal: the controller never resets it,
+                  # so a rise is the only moment anyone needs to know.
+                  expr: >-
+                    max(cao_sre_crew_records{state="needs_review"})
+                    - max(cao_sre_crew_records{state="needs_review"} offset 1h)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # Missing series are covered by CaoSreGatesStale.
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: A CAO SRE crew run stopped and needs an operator
+              description: >-
+                A scheduled triage/RCA run ended in needs_review (runtime limit,
+                retries exhausted, stale evidence or an invalid handoff). Inspect
+                /home/cao/crew-queue and `cao workflow runs` in the cao-sre pod.
+                The incident is not being investigated until you do.
+            labels:
+              severity: warning
+            isPaused: false
+          - uid: cao-sre-rca-recurred
+            title: CaoSreRcaCauseRecurred
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 7200
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    sum(cao_sre_rca_verifications{status="recurred"})
+                    - sum(cao_sre_rca_verifications{status="recurred"} offset 1h)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: A symptom returned within 14 days of a confirmed CAO root cause
+              description: >-
+                An RCA marked root_cause_confirmed recovered and then recurred.
+                The cause or its fix did not hold. Review the CAO lesson stored
+                for that incident before promoting it, and check whether the
+                proposed change was applied.
+            labels:
+              severity: info
+            isPaused: false
