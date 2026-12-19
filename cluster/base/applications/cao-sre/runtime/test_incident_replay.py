@@ -178,6 +178,12 @@ class IncidentReplayTests(unittest.TestCase):
                     with self.assertRaisesRegex(crew_handoff.HandoffError, "missing_handoff"):
                         crew_handoff.run_stage(fail, "rca", "Investigate.", *rca)
                 self.assertEqual(fail.call_count, 2)
+                repair = fail.call_args.args[2]
+                self.assertIn("missing_handoff", repair)
+                self.assertIn(str(root / "handoffs" / f"{incident}-rca.json"), repair)
+                self.assertIn("root_cause_confirmed", repair)
+                self.assertIn("--validate-handoff", repair)
+                self.assertNotIn("Investigate.", repair)
                 self.assertEqual(crew_handoff.outcome(incident, "rca")["status"], "failed")
 
     def test_incomplete_rca_fields_cannot_complete_crew(self):

@@ -109,8 +109,22 @@ def run_stage(step, profile, prompt, incident_id, stage, packet_path, validate_p
             raise HandoffError("runtime_limit_before_repair") from exc
         record(incident_id, stage, "repairing", str(exc), root)
         try:
-            step("codex", profile, f"The prior turn left incomplete artifacts ({exc}). "
-                 + prompt + instructions, recovery="idempotent",
+            # Repair the files from the original evidence within the remaining
+            # budget. Repeating the investigation prompt can consume the whole turn.
+            repair = (f"Repair {stage} artifacts for {incident_id} ({exc}). "
+                      f"Use only the validated evidence at {packet_path} and existing incident files. "
+                      "Do not start a new investigation, change production or open a PR. "
+                      "Write both files now. Include schema_version=1, incident_id, stage, status, "
+                      "summary, hypotheses and recommended_checks arrays, and report_path. ")
+            if stage == "rca":
+                triage, _ = paths(incident_id, "triage", root)
+                scope = "cluster" if incident_id.startswith("infra-") else "application"
+                repair += (f"Use the validated triage at {triage}. Include scope={scope}, "
+                           "boolean root_cause_confirmed and pr_candidate. If uncertain, "
+                           "set both false and describe missing evidence. A candidate needs "
+                           "a concrete proposed_change and a supported hypothesis. ")
+            repair += instructions + f" Run python3 /config/screener_context.py --validate-handoff {path}."
+            step("codex", profile, repair, recovery="idempotent",
                  step_id=f"{stage}-artifact-repair", timeout=remaining)
             handoff = checked_handoff(incident_id, stage, root)
         except HandoffError as failed:
