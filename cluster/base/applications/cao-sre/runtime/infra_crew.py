@@ -10,6 +10,7 @@ sys.path.insert(0, "/config")
 from infra_context import validate_packet
 from crew_handoff import RUN_DEADLINE, paths, run_stage
 from native_learning import report_outcome
+from recovery import register
 
 INPUTS = {"incident_id": {"type": "string", "required": True},
           "packet_path": {"type": "string", "required": True}}
@@ -32,6 +33,7 @@ rca = run_stage(step, "infra-rca-codex",
                 "Distinguish the failed dependency from correlated control-plane timing. "
                 "Do not change production or open a PR.",
                 incident_id, "rca", packet_path, validate_packet, 600, deadline)
+register(packet_path, rca_path, incident_id)
 report_outcome(incident_id, rca, workflow_name="infra_crew", agent_profile="infra-rca-codex")
 remaining = min(120, int(deadline - time.monotonic()))
 if remaining > 0:

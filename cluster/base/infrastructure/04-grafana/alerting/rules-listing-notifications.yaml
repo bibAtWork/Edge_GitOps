@@ -18,7 +18,7 @@ alerting:
                   to: 0
                 datasourceUid: victoriametrics
                 model:
-                  expr: 'screener_postcode_digest == 1'
+                  expr: 'screener_postcode_digest{batch_id!="", listing_count=~"[1-9][0-9]*", digest!=""} == 1'
                   instant: true
                   range: false
                   refId: A
@@ -44,7 +44,10 @@ alerting:
                     uid: '-100'
                   expression: A
             noDataState: OK
-            execErrState: Error
+            # VictoriaMetricsUnavailable handles datasource outages. Keep the
+            # previous listing state so an outage cannot create a blank digest
+            # or reset a batch that Grafana has already sent.
+            execErrState: KeepLast
             for: 0m
             annotations:
               summary: '{{ "{{" }} $labels.listing_count }} neue Treffer für PLZ 72764 und 72766'
@@ -71,7 +74,7 @@ alerting:
                   to: 0
                 datasourceUid: victoriametrics
                 model:
-                  expr: 'screener_weekly_top10 == 1'
+                  expr: 'screener_weekly_top10{report_date!="", digest!=""} == 1'
                   instant: true
                   range: false
                   refId: A
@@ -97,7 +100,7 @@ alerting:
                     uid: '-100'
                   expression: A
             noDataState: OK
-            execErrState: Error
+            execErrState: KeepLast
             for: 0m
             annotations:
               summary: 'Weekly top 10 properties · {{ "{{" }} $labels.report_date }}'

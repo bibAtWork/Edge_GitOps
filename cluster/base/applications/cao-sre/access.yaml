@@ -152,6 +152,18 @@ spec:
               - method: GET
                 # Cilium matches Envoy's :path, including the query string.
                 path: '^/api/v1/query(\?.*)?$'
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: vlsingle
+      toPorts:
+        - ports:
+            - port: '9428'
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: '^/select/logsql/query\?query=_time%3A30m%20kubernetes_namespace_name%3Apaperless%20kubernetes_container_name%3Apaperless-ngx%20DisallowedHost%20%7C%20stats%20count%28%29%20as%20hits$'
     - toEntities: [world]
       toPorts:
         - ports:
@@ -175,6 +187,26 @@ spec:
       toPorts:
         - ports:
             - port: '8428'
+              protocol: TCP
+---
+# The paired CAO egress rule restricts HTTP to one fixed count query.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: vlsingle-cao-sre-read
+  namespace: monitoring
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: vlsingle
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: cao-sre
+            app: cao-sre
+      toPorts:
+        - ports:
+            - port: '9428'
               protocol: TCP
 ---
 apiVersion: cilium.io/v2

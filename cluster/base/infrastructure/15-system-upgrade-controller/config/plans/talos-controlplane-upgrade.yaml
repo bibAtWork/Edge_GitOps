@@ -115,6 +115,8 @@ spec:
   # deliberately NOT gated -- see that file.
   nodeSelector:
     matchLabels:
+      # Temporary hold until the storage cutover passes a full recovery cycle.
+      talos.homelab/storage-cutover-ready: "true"
       node-role.kubernetes.io/control-plane: ""
       talos.homelab/upgrade-ready: "true"
   tolerations:
