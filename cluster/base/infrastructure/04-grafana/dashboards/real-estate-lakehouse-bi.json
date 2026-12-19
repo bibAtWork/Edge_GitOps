@@ -3848,7 +3848,7 @@
     },
     {
       "id": 15,
-      "title": "Properties awaiting LLM enrichment",
+      "title": "Awaiting enrichment · daily Silver snapshot",
       "type": "stat",
       "gridPos": {
         "x": 12,
@@ -4364,13 +4364,290 @@
       "description": "Deduplicated properties with positive asking price and at least 10 m² living area in this first-seen quarter. A small count makes any cohort price statistic unstable."
     },
     {
+      "id": 103,
+      "title": "Gemini · quota pause remaining",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 302,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(last_over_time(lakehouse_screener_enrichment_pause_until_seconds[3h]) - time(), 0)",
+          "refId": "A",
+          "legendFormat": "Pause remaining",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No recent run"
+        },
+        "overrides": []
+      },
+      "description": "Time until the quota pause expires. Work resumes on the next hourly run after expiry.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value"
+      }
+    },
+    {
+      "id": 97,
+      "title": "LLM · pending descriptions",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 311,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "expr": "last_over_time(lakehouse_screener_enrichment_pending[3h])",
+          "refId": "A",
+          "legendFormat": "LLM · pending descriptions",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No recent run"
+        },
+        "overrides": []
+      },
+      "description": "Distinct descriptions still queued after the latest hourly run. The daily Silver snapshot counts properties.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value"
+      }
+    },
+    {
+      "id": 98,
+      "title": "LLM · completed share",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 311,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "expr": "1 - last_over_time(lakehouse_screener_enrichment_pending[3h]) / (last_over_time(lakehouse_screener_enrichment_total[3h]) > 0)",
+          "refId": "A",
+          "legendFormat": "LLM · completed share",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No descriptions or stale"
+        },
+        "overrides": []
+      },
+      "description": "Share of distinct nonempty descriptions with a validated result, including results with no accepted fields.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value"
+      }
+    },
+    {
+      "id": 99,
+      "title": "LLM · failure rate (24h)",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 311,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lakehouse_screener_enrichment_failures[24h]) / ((sum_over_time(lakehouse_screener_enrichment_failures[24h]) + sum_over_time(lakehouse_screener_enrichment_successes[24h])) > 0)",
+          "refId": "A",
+          "legendFormat": "LLM · failure rate (24h)",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "No completed attempts"
+        },
+        "overrides": []
+      },
+      "description": "Failed descriptions divided by successes plus failures. Quota pauses and time limits are excluded.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value"
+      }
+    },
+    {
+      "id": 100,
+      "title": "LLM · estimated time remaining",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 311,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "expr": "((last_over_time(lakehouse_screener_enrichment_pending[3h]) * ((last_over_time(lakehouse_screener_enrichment_observed_seconds[3h]) - first_over_time(lakehouse_screener_enrichment_observed_seconds[7d])) >= 86400)) / ((first_over_time(lakehouse_screener_enrichment_pending[7d]) - last_over_time(lakehouse_screener_enrichment_pending[3h])) > 0)) or (last_over_time(lakehouse_screener_enrichment_pending[3h]) == 0)",
+          "refId": "A",
+          "legendFormat": "LLM · estimated time remaining",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "Insufficient progress data"
+        },
+        "overrides": []
+      },
+      "description": "Based on net queue reduction over up to seven days, including new arrivals. Requires at least 24 hours of observations and a declining backlog.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value"
+      }
+    },
+    {
+      "id": 101,
+      "title": "LLM · completed descriptions (24h)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 316,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lakehouse_screener_enrichment_successes[24h])",
+          "refId": "A",
+          "legendFormat": "Completed",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No recent run"
+        },
+        "overrides": []
+      },
+      "description": "Rolling count of successfully processed descriptions, excluding cache hits."
+    },
+    {
+      "id": 102,
+      "title": "Gemini · HTTP 429 responses (24h)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "victoriametrics"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 316,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum_over_time(lakehouse_screener_enrichment_quota[24h])",
+          "refId": "A",
+          "legendFormat": "{{reason}}",
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No recent run"
+        },
+        "overrides": []
+      },
+      "description": "Rolling responses including retries by quota reason. A daily limit pauses requests until midnight Pacific time. Unknown means the provider supplied no recognizable quota ID."
+    },
+    {
       "id": 89,
       "title": "Mietspiegel · amtliche Referenzwerte",
       "type": "row",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 311,
+        "y": 324,
         "w": 24,
         "h": 1
       },
@@ -4387,7 +4664,7 @@
       "timeFrom": "20y",
       "gridPos": {
         "x": 0,
-        "y": 312,
+        "y": 325,
         "w": 24,
         "h": 10
       },
@@ -4445,7 +4722,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 322,
+        "y": 335,
         "w": 17,
         "h": 14
       },
@@ -4546,7 +4823,7 @@
       "type": "text",
       "gridPos": {
         "x": 17,
-        "y": 322,
+        "y": 335,
         "w": 7,
         "h": 14
       },
