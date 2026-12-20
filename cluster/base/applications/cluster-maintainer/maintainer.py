@@ -16,6 +16,7 @@ import approved_rollout
 import ci_retries
 import node_exporter
 from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, required_workflows, workload_profile
+from renovate_workload_policy import WorkloadUpdate, workload_update
 
 
 OWNER = "bibAtWork"
@@ -351,20 +352,18 @@ def classify(github, pr, base):
     if hold := policy_hold(pr):
         return hold, None
     number, head = pr["number"], pr["head"]["sha"]
-    if number in approved_rollout.APPROVALS:
-        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
-        profile = approved_rollout.approved_patch(number, files)
-        if not profile:
-            return "human review (approved patch changed)", None
-        if workload_preflight(github, pr, base) != profile:
+    files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+    if update := workload_update(files):
+        if previous_regression(github, pr):
+            return "human review (previous rollout regression for this Renovate branch)", None
+        if workload_preflight(github, pr, base) != update.profile:
             return "awaiting current workload preflight", None
         if not approval(github, number, head, base, reviewed_workload=True):
             return "awaiting current CI and workload security attestation", None
         current = github.request(f"{SOURCE}/pulls/{number}")
         if not trusted_origin(current) or current["state"] != "open" or current["head"]["sha"] != head:
             return "review pending (PR changed)", None
-        return merge_readiness(github, current, base), profile
-    files = list(github.pages(f"{SOURCE}/pulls/{pr['number']}/files"))
+        return merge_readiness(github, current, base), update
     if chart := equivalent_chart(files):
         if previous_regression(github, pr):
             return "human review (previous rollout regression for this Renovate branch)", None
@@ -767,12 +766,12 @@ def reconcile(github, audit, mode, feedback=None):
                 feedback.sync(current, hold)
             continue
         chart = version if isinstance(version, ChartUpdate) else None
-        workload = version in approved_rollout.IMAGES
+        workload = isinstance(version, WorkloadUpdate)
         images = (approved_rollout.snapshot(version, base) if workload
                   else node_exporter.snapshot(base, chart.before, chart.profile) if chart
                   else node_exporter.snapshot(base) if version else None)
         if version and not images:
-            target = chart.profile if chart else version if workload else "node-exporter"
+            target = chart.profile if chart else version.profile if workload else "node-exporter"
             hold = f"waiting for healthy {target} baseline"
             audit.record(number, head, base, hold)
             if feedback:
