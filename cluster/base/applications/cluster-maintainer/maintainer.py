@@ -41,6 +41,10 @@ CI_INSTALLERS = {
 }
 INSTALLER_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
 HOLDS = {"major-update", "rollout-regression"}
+# A revert PR for a failed workload rollout is opened by the worker, but merged by an operator
+# until this is True. The revert restores the exact parent tree, like a chart revert; the runbook
+# asks for a drill with a deliberately failing workload rollout before the worker may merge one.
+WORKLOAD_REVERT_MERGE = False
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
@@ -502,7 +506,7 @@ def recovery_context(github, pr):
             or "rollout-regression" not in {label["name"] for label in original["labels"]}):
         return None
     files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
-    chart = equivalent_chart(files)
+    chart = equivalent_chart(files) or workload_update(files)
     if not chart:
         return None
     expected_tree = revert_tree(github, failed)
@@ -512,14 +516,19 @@ def recovery_context(github, pr):
     return original, chart, failed, expected_tree, files
 
 
+def restored(update, revision):
+    """Whether the cluster runs again what the reverted update had replaced."""
+    if isinstance(update, WorkloadUpdate):
+        return approved_rollout.verify_rollout(WorkloadUpdate(update.profile, update.new, update.old), revision)
+    return node_exporter.verify_rollout(revision, update.before, None, profile=update.profile)
+
+
 def verify_restoration(github, revert, original, chart, revision, expected_tree, audit):
     number = original["number"]
     marker = f"<!-- cluster-maintainer:restored:{revision} -->"
     if owner_comment(github, revert["number"], marker):
         return True
-    if commit(github, revision)["tree"]["sha"] != expected_tree or not node_exporter.verify_rollout(
-        revision, chart.before, None, profile=chart.profile,
-    ):
+    if commit(github, revision)["tree"]["sha"] != expected_tree or not restored(chart, revision):
         audit.record(number, original["head"]["sha"], revision, "revert restoration unverified")
         return False
     owner_comment(github, revert["number"], marker, create=True)
@@ -533,6 +542,10 @@ def reconcile_recovery(github, candidates, base, audit):
         if len(pending) != 1 or not (context := recovery_context(github, pending[0])):
             raise APIError("Recovery PR needs operator review")
         original, chart, failed, tree, files = context
+        if isinstance(chart, WorkloadUpdate) and not WORKLOAD_REVERT_MERGE:
+            # Merges stay paused while the revert is open; an operator decides what happens to it.
+            audit.record(original["number"], original["head"]["sha"], base, "revert open for operator decision")
+            return True
         pr = github.request(f"{SOURCE}/pulls/{pending[0]['number']}")
         if base != failed or pr["draft"] or pr["state"] != "open" or pr["head"]["sha"] != pending[0]["head"]["sha"]:
             audit.record(original["number"], original["head"]["sha"], base, "revert needs operator review")
@@ -592,6 +605,12 @@ def prepare_chart_recovery(github, pr, failed, chart, audit, baseline=None):
     github.request(f"{SOURCE}/issues/{pr['number']}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
     prepare_revert(github, pr, failed, audit, baseline)
     return True
+
+
+def hold_and_revert(github, pr, failed, audit, baseline):
+    """Hold the Renovate update and open the exact inverse of its merge as a revert PR."""
+    github.request(f"{SOURCE}/issues/{pr['number']}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
+    prepare_revert(github, pr, failed, audit, baseline)
 
 
 def workload_preflight(github, pr, base):
@@ -844,7 +863,7 @@ def reconcile(github, audit, mode, feedback=None):
                         "labels": ["rollout-regression", REVIEW_LABEL],
                     })
                 elif workload:
-                    github.request(f"{SOURCE}/issues/{number}/labels", {"labels": ["rollout-regression"]})
+                    hold_and_revert(github, current, merged["sha"], audit, base)
                 raise APIError("Workload rollout did not verify")
             audit.record(number, head, base, "rollout verified", merged["sha"])
         else:

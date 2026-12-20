@@ -180,6 +180,23 @@ or ambiguous rollout stays with an operator. Renovate proposals on the
 same dependency branch stay in review while the prior regression label is
 present.
 
+A workload update follows the same recovery, with one difference while it is
+a pilot. When the verification after the merge fails, the worker holds the
+update (`rollout-regression`, `human-review`) and opens a revert PR that
+restores the exact parent tree. It pauses further merges while that PR is
+open and records `revert open for operator decision`. An operator merges the
+revert PR or closes it. After the revert merges, the worker checks that the
+previous image runs again (for the provisioner: a canary that began after
+the revert's rollout) and records `rollout restored`. The worker merges the
+revert itself only when `WORKLOAD_REVERT_MERGE` in `maintainer.py` is `True`.
+Change it in a PR after this drill has passed in an isolated copy of the
+repository and cluster: one healthy workload update, and one whose rollout
+fails on purpose (an image that cannot run). The audit must show, in order,
+`merged (rollout pending)`, `rollout verification failed`, one revert PR, the
+pause entry and, after the revert merges, `rollout restored`. A later
+scheduled run must skip the held update. A moved base, an unexpected tree or
+a revert that is not the exact inverse stays with an operator.
+
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.
 2. Keep the `Require current CI on ops/talos_linux` ruleset active. It applies
