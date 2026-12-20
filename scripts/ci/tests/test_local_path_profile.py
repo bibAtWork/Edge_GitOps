@@ -171,6 +171,45 @@ class CanaryReadingTest(unittest.TestCase):
         self.assertFalse(healthy({"lastScheduleTime": stamp(0)}, now))
 
 
+class CanaryTimingTest(unittest.TestCase):
+    """The canary's own timing decides whether a healthy update is verified in time.
+
+    A check that runs out of time is read as a regression and opens a revert, so a canary that is
+    too slow for the wait blames a good update. Ten minutes between runs does not fit.
+    """
+
+    FLUX_APPLY = 120  # source poll of a minute plus the apply, with margin
+    RUN_AND_DELETE = 30  # the pod, then the provisioner's helper pod for the deletion
+    POLL = 10
+
+    def setUp(self):
+        manifest = yaml.safe_load((ROOT / "cluster/base/infrastructure/00-local-path-provisioner/canary.yaml")
+                                  .read_text(encoding="utf-8"))
+        minute = manifest["spec"]["schedule"].split()[0]
+        self.assertRegex(minute, r"^\*/\d+$", "the timing below assumes a fixed step in minutes")
+        self.interval = int(minute[2:]) * 60
+        self.job = manifest["spec"]["jobTemplate"]["spec"]
+        self.rollout = worker.approved_rollout
+
+    def test_a_canary_after_the_rollout_fits_inside_the_wait(self):
+        worst = self.FLUX_APPLY + self.interval + self.RUN_AND_DELETE + self.job["ttlSecondsAfterFinished"] + self.POLL
+        self.assertLessEqual(worst, self.rollout.TIMEOUTS["local-path"])
+
+    def test_the_wait_ends_before_the_maintainers_own_deadline(self):
+        # The wait starts after the merge, which comes after the scan.
+        self.assertLessEqual(self.rollout.TIMEOUTS["local-path"] + 60, 780)
+
+    def test_the_volume_stays_visible_for_several_readings(self):
+        self.assertGreaterEqual(self.job["ttlSecondsAfterFinished"], 3 * self.POLL)
+
+    def test_one_missed_run_does_not_make_the_canary_unhealthy(self):
+        self.assertGreaterEqual(self.rollout.CANARY_MAX_AGE.total_seconds(), 2 * self.interval)
+
+    def test_a_stuck_run_ends_before_the_next_one_is_due(self):
+        # concurrencyPolicy Forbid skips a run while one is active.
+        self.assertLess(self.job["activeDeadlineSeconds"], self.interval)
+
+
 class CanaryRolloutTest(unittest.TestCase):
     UPDATE = worker.WorkloadUpdate("local-path", f"{REPOSITORY}:v0.0.39", f"{REPOSITORY}:v0.0.40")
 

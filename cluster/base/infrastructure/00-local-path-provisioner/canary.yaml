@@ -18,7 +18,10 @@ metadata:
   name: local-path-canary
   namespace: local-path-storage
 spec:
-  schedule: "*/3 * * * *"
+  # Every five minutes. The interval is also the longest the maintainer waits for a canary
+  # that began after a rollout, so it has to fit inside that wait together with Flux's lag,
+  # the run and this Job's TTL (see CanaryTimingTest). Ten minutes does not fit.
+  schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 120
   successfulJobsHistoryLimit: 1
@@ -30,7 +33,11 @@ spec:
       # instead of waiting for ever.
       activeDeadlineSeconds: 150
       # The pod, its claim and the volume are deleted a minute after the Job ends,
-      # which exercises the provisioner's delete path as well as its create path.
+      # which exercises the provisioner's delete path as well as its create path. The
+      # minute is also how long the volume stays visible: the maintainer reads every ten
+      # seconds and must see the volume before it can show that it was deleted, so a
+      # shorter time would leave it fewer readings. A failed Job's pod keeps its logs for
+      # the same minute.
       ttlSecondsAfterFinished: 60
       template:
         spec:

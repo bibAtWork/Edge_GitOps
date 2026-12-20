@@ -22,13 +22,15 @@ TARGETS = {
 API = {"jobs": "batch/v1"}
 
 # Running pods say little about a storage provisioner: the failure that cost six days left it
-# Running. Its canary CronJob creates, writes and deletes a real volume every three minutes, so
+# Running. Its canary CronJob creates, writes and deletes a real volume every five minutes, so
 # after the rollout the check waits for one canary that began on the new pod. The values are
 # (namespace, Deployment, CronJob).
 CANARIES = {"local-path": ("local-path-storage", "local-path-provisioner", "local-path-canary")}
-# One canary cycle after the rollout: a three minute schedule, the run, a minute until the Job
-# is deleted, and the volume's deletion. The maintainer's own deadline is 13 minutes.
+# Flux's apply after the merge, one canary interval, the run, a minute until the Job is deleted,
+# and the volume's deletion. The maintainer's own deadline is 13 minutes, and a check that runs
+# out of time is read as a regression, so this must stay clear of both (CanaryTimingTest).
 TIMEOUTS = {"local-path": 660}
+# Two canary intervals: one missed run is tolerated before a merge, two are not.
 CANARY_MAX_AGE = timedelta(minutes=10)
 GRACE = timedelta(seconds=60)
 
