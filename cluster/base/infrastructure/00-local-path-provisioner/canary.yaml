@@ -1,0 +1,80 @@
+# A volume that is created, written, read and deleted every few minutes, so that a
+# provisioner that has stopped working is seen within minutes instead of by the
+# next workload that needs a volume.
+#
+# On 2026-09-07 a configuration change reached the ConfigMap and not the running
+# provisioner, which reads its helper pod template only at start. Kyverno rejected
+# every helper pod, and no local-path volume could be created or deleted for six
+# days. Nothing reported it. This Job is the replay of the real request: it needs
+# the provisioner to create a volume for it, and its pod ends with the volume's
+# deletion, which needs the helper pod again.
+#
+# The volume is a generic ephemeral one, so the claim exists only as long as the
+# pod and no PersistentVolumeClaim manifest is needed. The pod needs no API access
+# and no network.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: local-path-canary
+  namespace: local-path-storage
+spec:
+  schedule: "*/3 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # A volume that cannot be provisioned leaves the pod Pending. Fail the Job
+      # instead of waiting for ever.
+      activeDeadlineSeconds: 150
+      # The pod, its claim and the volume are deleted a minute after the Job ends,
+      # which exercises the provisioner's delete path as well as its create path.
+      ttlSecondsAfterFinished: 60
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: canary
+              image: docker.io/library/busybox:1.38
+              imagePullPolicy: IfNotPresent
+              command:
+                - sh
+                - -ec
+                - |
+                  echo ok > /data/canary
+                  test "$(cat /data/canary)" = ok
+                  sync
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests:
+                  cpu: 5m
+                  memory: 8Mi
+                limits:
+                  memory: 32Mi
+              volumeMounts:
+                - name: data
+                  mountPath: /data
+          volumes:
+            - name: data
+              ephemeral:
+                volumeClaimTemplate:
+                  spec:
+                    accessModes: [ReadWriteOnce]
+                    storageClassName: local-path
+                    resources:
+                      requests:
+                        storage: 8Mi
