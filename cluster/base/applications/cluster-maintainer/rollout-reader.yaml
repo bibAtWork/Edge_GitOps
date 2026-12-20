@@ -161,3 +161,60 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: local-path-storage
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [local-path-provisioner]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [local-path-canary]
+    verbs: [get]
+  # A list cannot be limited by name. The namespace holds only the canary's Jobs.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: local-path-storage
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+# The canary's volume is deleted after the Job that created it. Seeing that deletion is the
+# proof that the provisioner's delete path works, and volumes are cluster-scoped. Read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: renovate-maintainer-volume-reader
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: renovate-maintainer-volume-reader
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: renovate-maintainer-volume-reader

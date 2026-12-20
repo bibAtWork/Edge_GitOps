@@ -16,6 +16,7 @@ from dataclasses import dataclass
 DAGSTER = "cluster/base/applications/lakehouse/dagster.yaml"
 OTEL = "cluster/base/infrastructure/03-otel-collector"
 AWS_CLI_JOB = "cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml"
+LOCAL_PATH = "cluster/base/infrastructure/00-local-path-provisioner/local-path-provisioner.yaml"
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,8 @@ class Policy:
     # "patch": same major and minor. "minor": same major only, for tools whose routine
     # releases are minors and whose isolated CI smoke test exercises the real call path.
     step: str = "patch"
+    # Some projects tag releases `v1.2.3`. The prefix is part of the reference, not the version.
+    tag_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -44,6 +47,11 @@ POLICIES = (
     # The bucket bootstrap Job runs the S3 calls the smoke test replays in isolation,
     # and Flux re-creates it on every image change, so the rollout is itself a test.
     Policy("aws-cli", "amazon/aws-cli", ((AWS_CLI_JOB, 1),), False, step="minor"),
+    # Every rollout is replayed in CI on the candidate image and again on the cluster by a
+    # canary that creates and deletes a real volume. Pre-1.0 minors change behaviour, so
+    # only the patch level (0.0.x) qualifies.
+    Policy("local-path", "docker.io/rancher/local-path-provisioner", ((LOCAL_PATH, 1),), False,
+           tag_prefix="v"),
 )
 
 
@@ -51,7 +59,8 @@ def parse_image(line, policy):
     """Return (reference, (major, minor, patch)) for a changed `image:` line, else None."""
     digest = r"@sha256:[0-9a-f]{64}" if policy.pinned_by_digest else ""
     match = re.fullmatch(
-        rf"\s+image: ({re.escape(policy.repository)}:(\d+)\.(\d+)\.(\d+){digest})", line)
+        rf"\s+image: ({re.escape(policy.repository)}:{re.escape(policy.tag_prefix)}(\d+)\.(\d+)\.(\d+){digest})",
+        line)
     return (match[1], tuple(int(part) for part in match.groups()[1:4])) if match else None
 
 
