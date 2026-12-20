@@ -391,6 +391,32 @@ def classify(github, pr, base):
     return "review pending (missing rollout verification profile)", None
 
 
+REBASE_LABEL = "rebase"  # Renovate's own rebase request: it rebases and removes the label
+# Outcomes that only wait for CI or an attestation bound to the current target branch head.
+REFRESHABLE = {
+    "awaiting current CI and security approval",
+    "awaiting current CI and workload security attestation",
+    "awaiting current workload preflight",
+    "awaiting rebase onto the verified branch",
+    "review pending (equivalent chart render and current CI)",
+}
+
+
+def merge_candidate_diff(files):
+    """True when the diff is one this maintainer could ever merge, so a fresh CI run is worth its cost."""
+    return bool(files) and bool(
+        workload_update(files) or ci_only_update(files) or equivalent_chart(files)
+        or {entry["filename"] for entry in files} == {NODE_EXPORTER}
+    )
+
+
+def wants_rebase(pr, files):
+    """Another merge moved the target branch: attestations and strict checks need a fresh run on top of it."""
+    return (pr["mergeable_state"] == "behind" and not pr["draft"]
+            and REBASE_LABEL not in {label["name"] for label in pr["labels"]}
+            and merge_candidate_diff(files))
+
+
 def branch_head(github):
     revision = github.request(f"{SOURCE}/git/ref/heads/{quote(BRANCH, safe='/')}")["object"]["sha"]
     if not SHA.fullmatch(revision):
@@ -720,6 +746,9 @@ def reconcile(github, audit, mode, feedback=None):
     candidates = list(github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"))
     if mode == "merge" and feedback and reconcile_recovery(github, candidates, base, audit):
         return
+    # One rebase at a time: each merge moves the base and invalidates every other attestation,
+    # so rebasing everything at once would only burn CI. A pending request counts as the one.
+    rebase_pending = any(REBASE_LABEL in {label["name"] for label in item["labels"]} for item in candidates)
     for candidate in candidates:
         if not trusted_origin(candidate):
             continue
@@ -751,6 +780,12 @@ def reconcile(github, audit, mode, feedback=None):
         if outcome:
             decisions[outcome] = decisions.get(outcome, 0) + 1
             audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
+        if mode == "merge" and outcome in REFRESHABLE and not rebase_pending:
+            fresh = github.request(f"{pull}/{number}")
+            if trusted_origin(fresh) and wants_rebase(fresh, list(github.pages(f"{SOURCE}/pulls/{number}/files"))):
+                github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
+                audit.record(number, head, base, "rebase requested")
+                rebase_pending = True
         if outcome != "eligible" or mode != "merge":
             continue
         current = github.request(f"{pull}/{number}")
