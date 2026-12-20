@@ -90,9 +90,10 @@ in its audit log. Reverting the Git change remains an operator action.
 
 The pilot also merges workload image updates whose diff qualifies under
 `scripts/ci/renovate_workload_policy.py`. A diff qualifies when it touches
-exactly the files of one profile (today Dagster and the OTel collector) and
-changes only that profile's image: forward, within the same major and minor
-version, on every image line of the profile. CI and the maintainer apply that
+exactly the files of one profile (today Dagster, the OTel collector, the S3
+bucket-init Job and the local-path provisioner) and changes only that
+profile's image: forward, within the same major and minor version (the
+bucket-init Job: the same major), on every image line of the profile. CI and the maintainer apply that
 one file, so the attestation never depends on a PR number. The worker then
 requires the isolated preflight, the CI and security attestation for the exact
 head and base, and a healthy baseline, and verifies after the merge that Flux
@@ -100,6 +101,19 @@ applied the revision and every target runs the image the diff named. A minor
 or major bump, or any other edited line, stays in human review. OTel ships
 breaking changes in 0.x minors, so its usual releases are never eligible. A
 Renovate branch whose earlier merge regressed returns to a human.
+
+The local-path provisioner is verified by what it does, not by its pods. CI
+replaces the provisioner of an isolated cluster with the PR's manifests,
+creates a volume through the canary CronJob in `local-path-storage` and
+deletes it again; the volume must really disappear. The worker requires the
+canary to be passing before the merge. After the merge it waits for the
+Deployment to finish rolling out and then for a canary that began on the new
+pod: the Job must succeed and one of its volumes must have been created and
+deleted since. A failed canary after the rollout counts as a failed rollout.
+The worker reads the canary's Jobs and the cluster's PersistentVolumes and
+cannot create or delete anything. The provisioner's helper image
+(`config/helperPod.yaml`) is not part of the profile and stays with a human,
+and so does any change to the canary.
 
 Each merge moves the target branch, which leaves every other candidate behind
 with an attestation bound to the old base. In merge mode the worker adds
