@@ -477,6 +477,58 @@ class PolicyTest(unittest.TestCase):
         audit.record.assert_called_with(123, HEAD, BASE, "merged (CI-only pilot)", HEAD)
 
 
+class RebaseRequestTest(unittest.TestCase):
+    OPA = [{"filename": worker.OPA_WORKFLOW, "status": "modified", "patch": (
+        "@@ -35,7 +35,7 @@\n       - name: Install OPA\n         run: |\n"
+        "-          VERSION=v1.22.4\n+          VERSION=v1.23.0\n")}]
+
+    def behind(self, **changes):
+        return renovate_pr() | {"mergeable_state": "behind"} | changes
+
+    def test_only_a_stale_pr_with_a_diff_the_maintainer_can_merge_asks_for_a_rebase(self):
+        self.assertTrue(worker.wants_rebase(self.behind(), self.OPA))
+        self.assertFalse(worker.wants_rebase(renovate_pr(), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(mergeable_state="dirty"), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(draft=True), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(), []))
+        unrelated = [{"filename": "cluster/base/other.yaml", "status": "modified", "patch": "-a\n+b"}]
+        self.assertFalse(worker.wants_rebase(self.behind(), unrelated))
+
+    def test_a_pr_that_already_asked_is_not_asked_again(self):
+        labeled = self.behind(labels=[{"name": "minor-update"}, {"name": worker.REBASE_LABEL}])
+        self.assertFalse(worker.wants_rebase(labeled, self.OPA))
+
+    @patch.object(worker, "classify", return_value=("awaiting current CI and security approval", None))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_reconcile_asks_for_one_rebase_and_audits_it(self, branch_head, classify):
+        github, audit = Mock(), Mock()
+        audit.entries = {}
+        other = renovate_pr() | {"number": 124}
+        github.pages.side_effect = lambda path, *args: (
+            [renovate_pr(), other] if "/files" not in path else self.OPA)
+        github.request.return_value = self.behind()
+        worker.reconcile(github, audit, "merge")
+        labels = [c for c in github.request.call_args_list if c.args[0].endswith("/labels")]
+        self.assertEqual(len(labels), 1)
+        self.assertEqual(labels[0].args[1], {"labels": [worker.REBASE_LABEL]})
+        audit.record.assert_any_call(123, HEAD, BASE, "rebase requested")
+
+    @patch.object(worker, "classify", return_value=("awaiting current CI and security approval", None))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_a_pending_rebase_request_blocks_new_ones_and_audit_mode_never_asks(self, branch_head, classify):
+        github, audit = Mock(), Mock()
+        audit.entries = {}
+        pending = renovate_pr() | {"number": 125, "labels": [{"name": worker.REBASE_LABEL}]}
+        github.pages.side_effect = lambda path, *args: [renovate_pr(), pending] if "/files" not in path else self.OPA
+        github.request.return_value = self.behind()
+        worker.reconcile(github, audit, "merge")
+        self.assertFalse(any(c.args[0].endswith("/labels") for c in github.request.call_args_list))
+        github.request.reset_mock()
+        github.pages.side_effect = lambda path, *args: [renovate_pr()] if "/files" not in path else self.OPA
+        worker.reconcile(github, audit, "audit")
+        self.assertFalse(any(c.args[0].endswith("/labels") for c in github.request.call_args_list))
+
+
 class RetryTest(unittest.TestCase):
     NOW = datetime(2026, 12, 1, 17, tzinfo=timezone.utc)
     PATH = ".github/workflows/gitops-lint.yml"

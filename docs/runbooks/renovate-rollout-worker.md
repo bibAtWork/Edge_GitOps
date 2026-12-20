@@ -101,6 +101,14 @@ or major bump, or any other edited line, stays in human review. OTel ships
 breaking changes in 0.x minors, so its usual releases are never eligible. A
 Renovate branch whose earlier merge regressed returns to a human.
 
+Each merge moves the target branch, which leaves every other candidate behind
+with an attestation bound to the old base. In merge mode the worker adds
+Renovate's `rebase` label to one such candidate at a time: only a non-draft PR
+that is `behind` and has a diff the worker could ever merge. Renovate rebases
+and removes the label, CI and the attestation run on the new base, and a later
+scan can merge. A `rebase` label that is still present counts as the request in
+flight. Audit mode never adds it, and the audit trail records `rebase requested`.
+
 Other components stay open with the outstanding verification requirement
 recorded in the audit. Major updates and rollout-regression holds prevent
 merges. The image gate withholds approval when the proposed image has a
