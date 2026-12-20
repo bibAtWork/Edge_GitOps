@@ -88,6 +88,19 @@ version and the DaemonSet finished rolling with the same images. Flux Helm
 remediation handles failed upgrades. The worker reports a verification failure
 in its audit log. Reverting the Git change remains an operator action.
 
+The pilot also merges workload image updates whose diff qualifies under
+`scripts/ci/renovate_workload_policy.py`. A diff qualifies when it touches
+exactly the files of one profile (today Dagster and the OTel collector) and
+changes only that profile's image: forward, within the same major and minor
+version, on every image line of the profile. CI and the maintainer apply that
+one file, so the attestation never depends on a PR number. The worker then
+requires the isolated preflight, the CI and security attestation for the exact
+head and base, and a healthy baseline, and verifies after the merge that Flux
+applied the revision and every target runs the image the diff named. A minor
+or major bump, or any other edited line, stays in human review. OTel ships
+breaking changes in 0.x minors, so its usual releases are never eligible. A
+Renovate branch whose earlier merge regressed returns to a human.
+
 Other components stay open with the outstanding verification requirement
 recorded in the audit. Major updates and rollout-regression holds prevent
 merges. The image gate withholds approval when the proposed image has a

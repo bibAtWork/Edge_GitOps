@@ -331,8 +331,7 @@ jobs:
     needs: trivy-gate
     if: >-
       needs.trivy-gate.outputs.security_clear == 'true' &&
-      github.base_ref == 'ops/talos_linux' &&
-      contains(fromJSON('[1365, 1401]'), github.event.pull_request.number)
+      github.base_ref == 'ops/talos_linux'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -345,7 +344,16 @@ jobs:
         with:
           ref: ${{ needs.trivy-gate.outputs.scanned_base }}
           persist-credentials: false
+      # The diff decides, not a list of PR numbers: scripts/ci/renovate_workload_policy.py
+      # is the same rule the cluster maintainer applies before it merges.
+      - name: Check that the diff is an approved workload update
+        id: profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 -m scripts.ci.renovate_workload_eligible --pr "$PR"
       - name: Require CI for the exact approved workload revision
+        if: steps.profile.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
