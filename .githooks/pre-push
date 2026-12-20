@@ -1,34 +1,20 @@
 #!/bin/sh
-# Fail push if any secret file in cluster/ is missing SOPS encryption.
-# A SOPS-encrypted file contains "sops:" in the YAML document; a plaintext
-# secret does not. This prevents accidental commit of decrypted credentials.
+# Fail the push if the pushed tree holds a Secret with data that is not SOPS-encrypted.
+# The rule is the CI one (scripts/ci/sops_enforcement.py), applied to the pushed commit,
+# so this hook neither needs an upstream nor matches on file names. The logic and its
+# tests live in scripts/ci/sops_pre_push.py.
 
 set -e
 
-FAILED=0
+cd "$(git rev-parse --show-toplevel)"
 
-while IFS= read -r file; do
-  # Skip files that no longer exist — a deleted secret does not need a SOPS block.
-  [ -f "$file" ] || continue
-  if ! grep -q '^sops:' "$file" 2>/dev/null; then
-    echo "ERROR: $file appears unencrypted (no 'sops:' block found)" >&2
-    FAILED=1
+# Pick an interpreter that actually runs and has PyYAML. On Windows `python3` can be a
+# Store stub that exists but does nothing, so presence on PATH is not enough.
+for candidate in python3 python; do
+  if "$candidate" -c "import yaml" >/dev/null 2>&1; then
+    exec "$candidate" scripts/ci/sops_pre_push.py
   fi
-done < <(git diff --name-only HEAD @{u} 2>/dev/null | grep -E '^cluster/.*secret.*\.ya?ml$' || true)
+done
 
-# Also check staged-only (first push on a branch has no upstream yet)
-if ! git rev-parse @{u} >/dev/null 2>&1; then
-  while IFS= read -r file; do
-    [ -f "$file" ] || continue
-    if ! grep -q '^sops:' "$file" 2>/dev/null; then
-      echo "ERROR: $file appears unencrypted (no 'sops:' block found)" >&2
-      FAILED=1
-    fi
-  done < <(git diff --name-only "$(git merge-base HEAD origin/main 2>/dev/null || git rev-list --max-parents=0 HEAD)" HEAD | grep -E '^cluster/.*secret.*\.ya?ml$' || true)
-fi
-
-if [ "$FAILED" -eq 1 ]; then
-  echo "Push blocked: encrypt all secret files with SOPS before pushing." >&2
-  echo "  sops --encrypt --in-place <file>" >&2
-  exit 1
-fi
+echo "ERROR: Python 3 with PyYAML is required to check for unencrypted Secrets before pushing." >&2
+exit 1
