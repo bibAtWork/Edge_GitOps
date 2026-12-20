@@ -499,9 +499,12 @@
       "groupName": "trivy-operator"
     },
     {
-      "description": "Move the system-upgrade-controller chart and its pinned images together. See the victoria-metrics rule above for the reasoning; ADR-009 requires this for every chart.",
+      "description": "Move the system-upgrade-controller chart and its pinned images together. See the victoria-metrics rule above for the reasoning; ADR-009 requires this for every chart. The kuberlr-kubectl Job image sits in this file too but belongs to the kuberlr-kubectl group: its other occurrences must change in the same pull request, and a file rule would otherwise take it away from that group.",
       "matchFileNames": [
         "cluster/base/infrastructure/15-system-upgrade-controller/operator/helmrelease.yaml"
+      ],
+      "matchPackageNames": [
+        "!docker.io/rancher/kuberlr-kubectl"
       ],
       "groupName": "system-upgrade-controller"
     },
