@@ -5,6 +5,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import ROOT, kustomize, parse_docs  # noqa: E402
+from scripts.ci.tests.postgres_image import PINNED  # noqa: E402
 
 
 def render(path):
@@ -28,7 +29,7 @@ class ScreenerRecoveryBehavior(unittest.TestCase):
         access = render("cluster/base/infrastructure/37-backup-system")
 
         cluster = resource(deferred, "Cluster", "screener-pg", "real-estate-screener")
-        self.assertIn(":16.15-minimal-bookworm@sha256:", cluster["spec"]["imageName"])
+        self.assertRegex(cluster["spec"]["imageName"], PINNED)
         self.assertTrue(any(p.get("name") == "barman-cloud.cloudnative-pg.io"
                             and p.get("isWALArchiver") for p in cluster["spec"]["plugins"]))
         archive = resource(deferred, "ObjectStore", "recovery", "real-estate-screener")
