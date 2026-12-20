@@ -13,14 +13,24 @@ TARGETS = {
         ("monitoring-agents", "daemonsets", "otel-agent", ("otel-agent",)),
         ("monitoring", "deployments", "otel-collector-gateway", ("otel-gateway",)),
     ),
+    # Flux re-creates this Job when its image changes. Completing with the new image
+    # means the real bucket bootstrap ran against the live S3 endpoint.
+    "aws-cli": (("seaweedfs", "jobs", "seaweedfs-bucket-init", ("create-buckets",)),),
 }
+API = {"jobs": "batch/v1"}
 
 
 def workload_ready(item, kind, containers, image):
     status = item.get("status", {})
+    spec = item["spec"]
+    if kind == "jobs":
+        # A Job has no observedGeneration: it is complete once, and any failed pod is a failure.
+        if status.get("succeeded") != 1 or status.get("failed") or status.get("active"):
+            return False
+        images = {c["name"]: c["image"] for c in spec["template"]["spec"]["containers"]}
+        return all(images.get(container) == image for container in containers)
     if status.get("observedGeneration") != item["metadata"]["generation"]:
         return False
-    spec = item["spec"]
     if kind == "daemonsets":
         desired = status.get("desiredNumberScheduled", 0)
         counters = ("updatedNumberScheduled", "numberReady", "numberAvailable")
@@ -41,8 +51,12 @@ def snapshot(update, revision, candidate=False):
         if not ready(inventory) or inventory["status"].get("lastAppliedRevision") != f"ops/talos_linux@sha1:{revision}":
             return False
     image = update.new if candidate else update.old
-    return all(workload_ready(kube_get(f"/apis/apps/v1/namespaces/{ns}/{kind}/{name}"), kind, containers, image)
-               for ns, kind, name, containers in TARGETS[update.profile])
+    # A finished Job is deleted a few minutes after it completes, so it cannot serve as a
+    # baseline. Only the candidate check, which runs right after Flux re-creates it, needs it.
+    targets = [target for target in TARGETS[update.profile] if candidate or target[1] != "jobs"]
+    return all(workload_ready(kube_get(f"/apis/{API.get(kind, 'apps/v1')}/namespaces/{ns}/{kind}/{name}"),
+                              kind, containers, image)
+               for ns, kind, name, containers in targets)
 
 
 def verify_rollout(update, revision, timeout=480):

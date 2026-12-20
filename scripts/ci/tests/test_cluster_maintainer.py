@@ -254,6 +254,45 @@ class PolicyTest(unittest.TestCase):
         deployment["spec"]["template"]["spec"]["initContainers"][0]["image"] = self.DAGSTER_OLD
         self.assertFalse(rollout.workload_ready(deployment, "deployments", names, image))
 
+    def test_a_finished_job_counts_only_when_complete_clean_and_on_the_expected_image(self):
+        rollout = worker.approved_rollout
+        job = {"metadata": {"generation": 1}, "status": {"succeeded": 1},
+               "spec": {"template": {"spec": {"containers": [{"name": "create-buckets", "image": "amazon/aws-cli:2.44.2"}]}}}}
+        names = ("create-buckets",)
+        self.assertTrue(rollout.workload_ready(job, "jobs", names, "amazon/aws-cli:2.44.2"))
+        self.assertFalse(rollout.workload_ready(job, "jobs", names, "amazon/aws-cli:2.45.0"))
+        for status in ({}, {"succeeded": 1, "failed": 1}, {"succeeded": 1, "active": 1}, {"active": 1}):
+            self.assertFalse(rollout.workload_ready({**job, "status": status}, "jobs", names, "amazon/aws-cli:2.44.2"))
+
+    def test_a_job_is_no_baseline_because_it_is_deleted_after_it_finishes(self):
+        rollout = worker.approved_rollout
+        update = worker.WorkloadUpdate("aws-cli", "amazon/aws-cli:2.42.5", "amazon/aws-cli:2.44.2")
+        applied = {"status": {"lastAppliedRevision": f"ops/talos_linux@sha1:{BASE}"}}
+        paths = []
+
+        def kube_get(path):
+            paths.append(path)
+            if "/jobs/" in path:
+                raise AssertionError("baseline must not read the Job")
+            return applied
+
+        with patch.object(rollout, "kube_get", side_effect=kube_get), patch.object(rollout, "ready", return_value=True):
+            self.assertTrue(rollout.snapshot(update, BASE))
+        with patch.object(rollout, "kube_get", return_value=applied), patch.object(rollout, "ready", return_value=True), \
+                patch.object(rollout, "workload_ready", return_value=False) as job_ready:
+            self.assertFalse(rollout.snapshot(update, BASE, candidate=True))
+        job_ready.assert_called_once()
+
+    def test_rollout_reads_jobs_from_the_batch_api(self):
+        rollout = worker.approved_rollout
+        update = worker.WorkloadUpdate("aws-cli", "amazon/aws-cli:2.42.5", "amazon/aws-cli:2.44.2")
+        paths = []
+        applied = {"status": {"lastAppliedRevision": f"ops/talos_linux@sha1:{BASE}"}}
+        with patch.object(rollout, "kube_get", side_effect=lambda path: paths.append(path) or applied), \
+                patch.object(rollout, "ready", return_value=True), patch.object(rollout, "workload_ready", return_value=True):
+            rollout.snapshot(update, BASE, candidate=True)
+        self.assertEqual(paths[-1], "/apis/batch/v1/namespaces/seaweedfs/jobs/seaweedfs-bucket-init")
+
     def test_rollout_expects_the_images_the_diff_decided_not_a_built_in_pair(self):
         update = worker.workload_update(self.DAGSTER_FILES)
         self.assertEqual((update.old, update.new), (self.DAGSTER_OLD, self.DAGSTER_NEW))

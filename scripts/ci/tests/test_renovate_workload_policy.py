@@ -28,6 +28,11 @@ def otel(old="0.166.0", new="0.166.1", gateway_old=None):
     return [entry("daemonset.yaml", old), entry("gateway-deployment.yaml", gateway_old or old)]
 
 
+def aws_cli(old, new):
+    return [{"filename": policy.AWS_CLI_JOB, "status": "modified",
+             "patch": f"@@ -58,3 +58,3 @@\n-          image: amazon/aws-cli:{old}\n+          image: amazon/aws-cli:{new}"}]
+
+
 class WorkloadPolicyTests(unittest.TestCase):
     def test_patch_update_of_each_profile_qualifies_and_reports_the_exact_images(self):
         self.assertEqual(policy.workload_update(dagster()), policy.WorkloadUpdate(
@@ -73,6 +78,22 @@ class WorkloadPolicyTests(unittest.TestCase):
         self.assertIsNone(policy.workload_update([{**dagster()[0], "status": "added"}]))
         self.assertIsNone(policy.workload_update([{**dagster()[0], "patch": None}]))
         self.assertIsNone(policy.workload_update([]))
+
+    def test_aws_cli_accepts_a_minor_release_but_never_a_major_one(self):
+        # aws-cli ships routine releases as minors; its isolated S3 smoke test gates them.
+        self.assertEqual(policy.workload_update(aws_cli("2.42.5", "2.44.2")),
+                         policy.WorkloadUpdate("aws-cli", "amazon/aws-cli:2.42.5", "amazon/aws-cli:2.44.2"))
+        self.assertIsNone(policy.workload_update(aws_cli("2.44.2", "3.0.0")))
+        self.assertIsNone(policy.workload_update(aws_cli("2.44.2", "2.43.0")))
+        self.assertIsNone(policy.workload_update(aws_cli("2.44.2", "2.44.2")))
+
+    def test_aws_cli_must_change_only_its_own_image_line(self):
+        other = aws_cli("2.42.5", "2.44.2")
+        other[0]["patch"] = other[0]["patch"].replace("amazon/aws-cli", "docker.io/library/busybox")
+        self.assertIsNone(policy.workload_update(other))
+        extra = aws_cli("2.42.5", "2.44.2")
+        extra[0]["patch"] += "\n-          image: amazon/aws-cli:2.42.5\n+          image: amazon/aws-cli:2.44.2"
+        self.assertIsNone(policy.workload_update(extra))
 
     def test_one_profile_file_alone_or_duplicated_does_not_qualify(self):
         self.assertIsNone(policy.workload_update(otel()[:1]))

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 DAGSTER = "cluster/base/applications/lakehouse/dagster.yaml"
 OTEL = "cluster/base/infrastructure/03-otel-collector"
+AWS_CLI_JOB = "cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml"
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class Policy:
     # filename -> number of image lines the update must change in that file
     files: tuple
     pinned_by_digest: bool
+    # "patch": same major and minor. "minor": same major only, for tools whose routine
+    # releases are minors and whose isolated CI smoke test exercises the real call path.
+    step: str = "patch"
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,9 @@ POLICIES = (
     Policy("dagster", "docker.io/dagster/dagster-k8s", ((DAGSTER, 3),), True),
     Policy("otel", "otel/opentelemetry-collector-contrib",
            ((f"{OTEL}/daemonset.yaml", 1), (f"{OTEL}/gateway-deployment.yaml", 1)), False),
+    # The bucket bootstrap Job runs the S3 calls the smoke test replays in isolation,
+    # and Flux re-creates it on every image change, so the rollout is itself a test.
+    Policy("aws-cli", "amazon/aws-cli", ((AWS_CLI_JOB, 1),), False, step="minor"),
 )
 
 
@@ -89,7 +96,9 @@ def workload_update(files):
     (old, old_version), (new, new_version) = next(iter(olds)), next(iter(news))
     if old is None or new is None:
         return None
-    # Patch releases only: a new minor line can change behaviour the smoke checks do not cover.
-    if new_version[:2] != old_version[:2] or new_version <= old_version:
+    # A new minor line can change behaviour the smoke checks do not cover, so most
+    # profiles stay on patch releases.
+    depth = 2 if policy.step == "patch" else 1
+    if new_version[:depth] != old_version[:depth] or new_version <= old_version:
         return None
     return WorkloadUpdate(policy.profile, old, new)
