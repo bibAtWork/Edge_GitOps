@@ -369,7 +369,14 @@ def version_fields(docs: List[Any], keys: set[str]) -> Dict[str, str]:
     return found
 
 
-def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int, str]]:
+def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int, str, int]]:
+    """Order a pinned version as (major, minor, patch, variant, rebuild).
+
+    The last field is the rebuild date some publishers append to a release tag
+    (longhornio's CSI sidecars: v4.13.1-20261210). A rebuild of the same release
+    is a patch-level step, and without the field two rebuilds compare equal, so
+    the gate would call a newer rebuild a change that needs review.
+    """
     if raw is None:
         return None
     if path.endswith((".image", ".imageName")):
@@ -378,10 +385,13 @@ def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int
             match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-bookworm))?", raw)
             if match:
                 return (int(match.group(1)), 0, int(match.group(2)),
-                        match.group(3) or "")
+                        match.group(3) or "", 0)
             return None
     version = semver(raw)
-    return (*version, "") if version else None
+    if not version:
+        return None
+    rebuild = re.fullmatch(r"v?\d+\.\d+\.\d+-(\d{8})", str(raw).strip())
+    return (*version, "", int(rebuild.group(1)) if rebuild else 0)
 
 
 def vectorchord_version(raw: Optional[str]) -> Optional[Tuple[int, int, int, int]]:
