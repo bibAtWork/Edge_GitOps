@@ -308,6 +308,11 @@
       "automerge": false
     },
     {
+      "description": "A digest update is not a major version. It gets the label the merge policy reads.",
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "addLabels": ["minor-update"]
+    },
+    {
       "description": "Critical versioned tools outside the platform manifests require review for minor and major updates. Patch updates remain eligible for the CI image gate.",
       "matchPackageNames": ["siderolabs/talos", "kubernetes/kubernetes", "/^fluxcd\\//", "fluxcd/flux2", "helm/helm", "ghcr.io/cloudnative-pg/postgresql", "/^(docker[.]io\\/)?chrislusf\\/seaweedfs$/"],
       "matchUpdateTypes": ["minor", "major"],
