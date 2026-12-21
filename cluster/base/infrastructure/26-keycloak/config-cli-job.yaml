@@ -75,7 +75,7 @@ spec:
                     {
                       curl -s -H "Authorization: Bearer $T" "$KC/admin/realms/homelab" \
                         | tr ',' '\n' \
-                        | grep -E '"(registrationAllowed|verifyEmail|resetPasswordAllowed|loginWithEmailAllowed|registrationEmailAsUsername|bruteForceProtected)"'
+                        | grep -E '"(registrationAllowed|verifyEmail|resetPasswordAllowed|loginWithEmailAllowed|registrationEmailAsUsername|bruteForceProtected|browserFlow)"'
                       curl -s -H "Authorization: Bearer $T" "$KC/admin/realms/homelab/groups" \
                         | tr ',' '\n' | grep '"path"'
                       curl -s -H "Authorization: Bearer $T" "$KC/admin/realms/homelab/identity-provider/instances" \
@@ -166,6 +166,11 @@ spec:
                 # setup-job.yaml during this transition and this tool must not
                 # delete them even if it somehow adopts them.
                 - name: IMPORT_MANAGED_CLIENT
+                  value: no-delete
+                # The realm's own roles (default-roles-homelab, offline_access,
+                # uma_authorization) are not declared here and must never be
+                # purged; this file only adds mfa-required.
+                - name: IMPORT_MANAGED_ROLE
                   value: no-delete
                 - name: IMPORT_VARSUBSTITUTION_ENABLED
                   value: "true"

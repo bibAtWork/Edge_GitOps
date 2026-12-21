@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reconcile Renovate PRs into a private, personal GitHub Project."""
 
+import functools
 import json
 import os
 import re
@@ -15,7 +16,9 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import approved_rollout
 import ci_retries
 import node_exporter
+import rollout_guard
 from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, required_workflows, workload_profile
+from renovate_workload_policy import WorkloadUpdate, workload_update
 
 
 OWNER = "bibAtWork"
@@ -40,6 +43,15 @@ CI_INSTALLERS = {
 }
 INSTALLER_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
 HOLDS = {"major-update", "rollout-regression"}
+# The worker merges the revert PR of a failed workload rollout itself, the way it does for a chart.
+# The revert restores the exact parent tree, needs all applicable CI on its head and is followed by
+# a check that the previous image runs again. Set this to False to leave the merge to an operator.
+WORKLOAD_REVERT_MERGE = True
+# What the worker merges. "pilot": only the diffs it has a specific check for. "non-major": every
+# update that is not a major version, judged by the cluster's health where no specific check
+# exists (rollout_guard). The CronJob sets MAINTAINER_SCOPE; setting it back to "pilot" there is
+# the one-line way out.
+SCOPE = "pilot"
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
@@ -315,6 +327,25 @@ def decision(github, pr, base, files=None):
     return merge_readiness(github, pr, base)
 
 
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def cluster_update(github, pr, base, files):
+    """An update without a check of its own: merged when attested, judged by the cluster's health."""
+    if previous_regression(github, pr):
+        return "human review (previous rollout regression for this Renovate branch)", None
+    if not files or any(entry["status"] != "modified" for entry in files):
+        return "human review (adds, removes or renames files)", None
+    if not approval(github, pr["number"], pr["head"]["sha"], base):
+        return "awaiting current CI and security approval", None
+    update = rollout_guard.describe(files)
+    outcome = merge_readiness(github, pr, base)
+    if outcome == "eligible" and update and update.window and not rollout_guard.in_window(utcnow()):
+        return "waiting for the maintenance window (01:00-02:40 UTC)", None
+    return outcome, update
+
+
 def merge_readiness(github, pr, base):
     if pr["mergeable_state"] != "clean":
         return "awaiting GitHub merge protection"
@@ -351,28 +382,34 @@ def classify(github, pr, base):
     if hold := policy_hold(pr):
         return hold, None
     number, head = pr["number"], pr["head"]["sha"]
-    if number in approved_rollout.APPROVALS:
-        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
-        profile = approved_rollout.approved_patch(number, files)
-        if not profile:
-            return "human review (approved patch changed)", None
-        if workload_preflight(github, pr, base) != profile:
+    files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+    if update := workload_update(files):
+        if previous_regression(github, pr):
+            return "human review (previous rollout regression for this Renovate branch)", None
+        if workload_preflight(github, pr, base) != update.profile:
             return "awaiting current workload preflight", None
         if not approval(github, number, head, base, reviewed_workload=True):
             return "awaiting current CI and workload security attestation", None
         current = github.request(f"{SOURCE}/pulls/{number}")
         if not trusted_origin(current) or current["state"] != "open" or current["head"]["sha"] != head:
             return "review pending (PR changed)", None
-        return merge_readiness(github, current, base), profile
-    files = list(github.pages(f"{SOURCE}/pulls/{pr['number']}/files"))
+        return merge_readiness(github, current, base), update
     if chart := equivalent_chart(files):
         if previous_regression(github, pr):
             return "human review (previous rollout regression for this Renovate branch)", None
-        if workload_preflight(github, pr, base) != chart.profile:
+        if workload_preflight(github, pr, base) == chart.profile:
+            if not approval(github, pr["number"], pr["head"]["sha"], base):
+                return "awaiting current CI and security approval", None
+            return merge_readiness(github, pr, base), chart
+        if SCOPE != "non-major":
             return "review pending (equivalent chart render and current CI)", None
-        if not approval(github, pr["number"], pr["head"]["sha"], base):
-            return "awaiting current CI and security approval", None
-        return merge_readiness(github, pr, base), chart
+        return cluster_update(github, pr, base, files)
+    if SCOPE == "non-major":
+        # The attested render comparison is the stronger check where it applies.
+        reviewed = ({file["filename"] for file in files} == {NODE_EXPORTER}
+                    and any(label["name"] == "manual-review" for label in pr["labels"]))
+        if not (reviewed and approval(github, number, head, base, reviewed_chart=True)):
+            return cluster_update(github, pr, base, files)
     if not any(label["name"] == "manual-review" for label in pr["labels"]):
         return decision(github, pr, base, files), None
     paths = {file["filename"] for file in files if file["status"] == "modified"}
@@ -390,6 +427,37 @@ def classify(github, pr, base):
     if None not in requirements and len(requirements) == 1:
         return f"review pending ({next(iter(requirements))})", None
     return "review pending (missing rollout verification profile)", None
+
+
+REBASE_LABEL = "rebase"  # Renovate's own rebase request: it rebases and removes the label
+# Outcomes that only wait for CI or an attestation bound to the current target branch head.
+REFRESHABLE = {
+    "awaiting current CI and security approval",
+    "awaiting current CI and workload security attestation",
+    "awaiting current workload preflight",
+    "awaiting rebase onto the verified branch",
+    "review pending (equivalent chart render and current CI)",
+}
+
+
+def merge_candidate_diff(files):
+    """True when the diff is one this maintainer could ever merge, so a fresh CI run is worth its cost."""
+    if SCOPE == "non-major":
+        if not files or any(entry["status"] != "modified" for entry in files):
+            return False
+        update = rollout_guard.describe(files)
+        return not (update and update.window) or rollout_guard.may_rebase(utcnow())
+    return bool(files) and bool(
+        workload_update(files) or ci_only_update(files) or equivalent_chart(files)
+        or {entry["filename"] for entry in files} == {NODE_EXPORTER}
+    )
+
+
+def wants_rebase(pr, files):
+    """Another merge moved the target branch: attestations and strict checks need a fresh run on top of it."""
+    return (pr["mergeable_state"] == "behind" and not pr["draft"]
+            and REBASE_LABEL not in {label["name"] for label in pr["labels"]}
+            and merge_candidate_diff(files))
 
 
 def branch_head(github):
@@ -424,6 +492,54 @@ def owner_comment(github, number, marker, create=False):
 
 def rollout_marker(head, base):
     return f"<!-- cluster-maintainer:rollout:{head}:{base} -->"
+
+
+def healthy_marker(revision):
+    return f"<!-- cluster-maintainer:healthy:{revision} -->"
+
+
+def recoverable(files):
+    """The update whose merge the worker may take back, or None."""
+    if known := equivalent_chart(files) or workload_update(files):
+        return known
+    update = rollout_guard.describe(files) if SCOPE == "non-major" else None
+    return update if update and update.revertible else None
+
+
+def settle(github, pr, update, merged, baseline, audit):
+    """Judge a merge by the cluster's health: True verified, None inconclusive, False regressed."""
+    number, head = pr["number"], pr["head"]["sha"]
+    verdict, unhealthy = rollout_guard.verify(merged, node_exporter.kube_get)
+    if verdict:
+        owner_comment(github, number, healthy_marker(merged), create=True)
+        audit.record(number, head, merged, "rollout verified", merged)
+    elif verdict is None:
+        audit.record(number, head, merged, "rollout verification interrupted by maintenance", merged)
+    else:
+        audit.record(number, head, merged, f"rollout verification failed: {', '.join(unhealthy[:5])}", merged)
+        if update.revertible:
+            hold_and_revert(github, pr, merged, audit, baseline)
+        else:
+            # The unhealthy cluster itself stops further merges until someone has looked.
+            github.request(f"{SOURCE}/issues/{number}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
+            audit.record(number, head, merged, "held for an operator: this component is not reverted", merged)
+    return verdict
+
+
+def resume_verification(github, pr, files, base, audit):
+    """Finish a run that ended between its merge and the verdict. True: merge nothing else now."""
+    number, head = pr["number"], pr["head"]["sha"]
+    update = rollout_guard.describe(files)
+    if not update:
+        return False
+    parents = commit(github, base)["parents"]
+    if (len(parents) != 1 or not owner_comment(github, number, rollout_marker(head, parents[0]["sha"]))
+            or owner_comment(github, number, healthy_marker(base))):
+        return False
+    original = github.request(f"{SOURCE}/pulls/{number}")
+    if "rollout-regression" in {label["name"] for label in original["labels"]}:
+        return False
+    return settle(github, original, update, base, parents[0]["sha"], audit) is not True
 
 
 def revert_tree(github, failed, baseline=None):
@@ -477,7 +593,7 @@ def recovery_context(github, pr):
             or "rollout-regression" not in {label["name"] for label in original["labels"]}):
         return None
     files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
-    chart = equivalent_chart(files)
+    chart = recoverable(files)
     if not chart:
         return None
     expected_tree = revert_tree(github, failed)
@@ -487,14 +603,21 @@ def recovery_context(github, pr):
     return original, chart, failed, expected_tree, files
 
 
+def restored(update, revision):
+    """Whether the cluster runs again what the reverted update had replaced."""
+    if isinstance(update, rollout_guard.ClusterUpdate):
+        return rollout_guard.verify(revision, node_exporter.kube_get)[0] is True
+    if isinstance(update, WorkloadUpdate):
+        return approved_rollout.verify_rollout(WorkloadUpdate(update.profile, update.new, update.old), revision)
+    return node_exporter.verify_rollout(revision, update.before, None, profile=update.profile)
+
+
 def verify_restoration(github, revert, original, chart, revision, expected_tree, audit):
     number = original["number"]
     marker = f"<!-- cluster-maintainer:restored:{revision} -->"
     if owner_comment(github, revert["number"], marker):
         return True
-    if commit(github, revision)["tree"]["sha"] != expected_tree or not node_exporter.verify_rollout(
-        revision, chart.before, None, profile=chart.profile,
-    ):
+    if commit(github, revision)["tree"]["sha"] != expected_tree or not restored(chart, revision):
         audit.record(number, original["head"]["sha"], revision, "revert restoration unverified")
         return False
     owner_comment(github, revert["number"], marker, create=True)
@@ -508,6 +631,10 @@ def reconcile_recovery(github, candidates, base, audit):
         if len(pending) != 1 or not (context := recovery_context(github, pending[0])):
             raise APIError("Recovery PR needs operator review")
         original, chart, failed, tree, files = context
+        if isinstance(chart, (WorkloadUpdate, rollout_guard.ClusterUpdate)) and not WORKLOAD_REVERT_MERGE:
+            # Merges stay paused while the revert is open; an operator decides what happens to it.
+            audit.record(original["number"], original["head"]["sha"], base, "revert open for operator decision")
+            return True
         pr = github.request(f"{SOURCE}/pulls/{pending[0]['number']}")
         if base != failed or pr["draft"] or pr["state"] != "open" or pr["head"]["sha"] != pending[0]["head"]["sha"]:
             audit.record(original["number"], original["head"]["sha"], base, "revert needs operator review")
@@ -544,6 +671,8 @@ def reconcile_recovery(github, candidates, base, audit):
         number, head = associated["number"], associated["head"]["sha"]
         files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
         if not (chart := equivalent_chart(files)):
+            if SCOPE == "non-major" and resume_verification(github, associated, files, base, audit):
+                return True
             continue
         parents = commit(github, base)["parents"]
         if len(parents) != 1 or not owner_comment(github, number, rollout_marker(head, parents[0]["sha"])):
@@ -567,6 +696,12 @@ def prepare_chart_recovery(github, pr, failed, chart, audit, baseline=None):
     github.request(f"{SOURCE}/issues/{pr['number']}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
     prepare_revert(github, pr, failed, audit, baseline)
     return True
+
+
+def hold_and_revert(github, pr, failed, audit, baseline):
+    """Hold the Renovate update and open the exact inverse of its merge as a revert PR."""
+    github.request(f"{SOURCE}/issues/{pr['number']}/labels", {"labels": ["rollout-regression", REVIEW_LABEL]})
+    prepare_revert(github, pr, failed, audit, baseline)
 
 
 def workload_preflight(github, pr, base):
@@ -654,9 +789,11 @@ class ReviewFeedback:
         elif note["body"] != body:
             self.github.request(f"{SOURCE}/issues/comments/{note['id']}", {"body": body}, "PATCH")
 
-        if outcome == "eligible" and labeled:
+        # In non-major scope a PR that only waits (for CI, the window, a healthy cluster) needs nobody.
+        waiting = SCOPE == "non-major" and outcome.startswith(("waiting", "awaiting"))
+        if labeled and (outcome == "eligible" or (waiting and ownership == "managed")):
             self.github.request(f"{issue}/labels/{REVIEW_LABEL}", method="DELETE")
-        elif outcome != "eligible" and not labeled:
+        elif outcome != "eligible" and not waiting and not labeled:
             self.ensure_label()
             self.github.request(f"{issue}/labels", {"labels": [REVIEW_LABEL]})
         return outcome
@@ -721,12 +858,17 @@ def reconcile(github, audit, mode, feedback=None):
     candidates = list(github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"))
     if mode == "merge" and feedback and reconcile_recovery(github, candidates, base, audit):
         return
+    # One rebase at a time: each merge moves the base and invalidates every other attestation,
+    # so rebasing everything at once would only burn CI. A pending request counts as the one.
+    rebase_pending = any(REBASE_LABEL in {label["name"] for label in item["labels"]} for item in candidates)
+    cluster_reading = functools.lru_cache(maxsize=None)(lambda path: node_exporter.kube_get(path))
     for candidate in candidates:
         if not trusted_origin(candidate):
             continue
         number = candidate["number"]
         pr = candidate
-        if not policy_hold(candidate) and not any(label["name"] == "manual-review" for label in candidate["labels"]):
+        if not policy_hold(candidate) and (SCOPE == "non-major" or not any(
+                label["name"] == "manual-review" for label in candidate["labels"])):
             pr = github.request(f"{pull}/{number}")
             if pr["state"] != "open" or not trusted_origin(pr):
                 continue
@@ -752,6 +894,12 @@ def reconcile(github, audit, mode, feedback=None):
         if outcome:
             decisions[outcome] = decisions.get(outcome, 0) + 1
             audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
+        if mode == "merge" and outcome in REFRESHABLE and not rebase_pending:
+            fresh = github.request(f"{pull}/{number}")
+            if trusted_origin(fresh) and wants_rebase(fresh, list(github.pages(f"{SOURCE}/pulls/{number}/files"))):
+                github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
+                audit.record(number, head, base, "rebase requested")
+                rebase_pending = True
         if outcome != "eligible" or mode != "merge":
             continue
         current = github.request(f"{pull}/{number}")
@@ -767,13 +915,20 @@ def reconcile(github, audit, mode, feedback=None):
                 feedback.sync(current, hold)
             continue
         chart = version if isinstance(version, ChartUpdate) else None
-        workload = version in approved_rollout.IMAGES
-        images = (approved_rollout.snapshot(version, base) if workload
-                  else node_exporter.snapshot(base, chart.before, chart.profile) if chart
-                  else node_exporter.snapshot(base) if version else None)
-        if version and not images:
-            target = chart.profile if chart else version if workload else "node-exporter"
-            hold = f"waiting for healthy {target} baseline"
+        workload = isinstance(version, WorkloadUpdate)
+        cluster = version if isinstance(version, rollout_guard.ClusterUpdate) else None
+        images, hold = None, ""
+        if cluster:
+            if blocker := rollout_guard.blockers(cluster, cluster_reading, utcnow()):
+                hold = f"waiting: {blocker}"
+        else:
+            images = (approved_rollout.snapshot(version, base) if workload
+                      else node_exporter.snapshot(base, chart.before, chart.profile) if chart
+                      else node_exporter.snapshot(base) if version else None)
+            if version and not images:
+                target = chart.profile if chart else version.profile if workload else "node-exporter"
+                hold = f"waiting for healthy {target} baseline"
+        if hold:
             audit.record(number, head, base, hold)
             if feedback:
                 feedback.sync(current, hold)
@@ -789,15 +944,26 @@ def reconcile(github, audit, mode, feedback=None):
                 continue
             if branch_head(github) != base:
                 continue
-        if chart:
+        if chart or cluster:
             owner_comment(github, number, rollout_marker(head, base), create=True)
             if branch_head(github) != base:
                 continue
         audit.record(number, head, base, "merge requested")
-        merged = github.request(f"{pull}/{number}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
+        try:
+            merged = github.request(f"{pull}/{number}/merge", {"sha": head, "merge_method": "squash"}, "PUT")
+        except APIError as exc:
+            # A refusal of this one PR (a missing permission, a rule) must not stop the others.
+            if exc.status not in {403, 405, 409, 422}:
+                raise
+            audit.record(number, head, base, f"GitHub refused the merge (HTTP {exc.status})")
+            continue
         if not merged.get("merged"):
             raise APIError("GitHub did not accept the merge")
-        if version:
+        if cluster:
+            audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
+            if settle(github, current, cluster, merged["sha"], base, audit) is False:
+                raise APIError("The cluster did not stay healthy after the merge")
+        elif version:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
             verified = (approved_rollout.verify_rollout(version, merged["sha"]) if workload
                         else node_exporter.verify_rollout(merged["sha"], chart.after, images,
@@ -810,7 +976,7 @@ def reconcile(github, audit, mode, feedback=None):
                         "labels": ["rollout-regression", REVIEW_LABEL],
                     })
                 elif workload:
-                    github.request(f"{SOURCE}/issues/{number}/labels", {"labels": ["rollout-regression"]})
+                    hold_and_revert(github, current, merged["sha"], audit, base)
                 raise APIError("Workload rollout did not verify")
             audit.record(number, head, base, "rollout verified", merged["sha"])
         else:
@@ -842,7 +1008,11 @@ def main():
     mode = os.environ.get("MAINTAINER_MODE", "audit")
     repository_token = os.environ.get("REPOSITORY_TOKEN")
     project = os.environ.get("MAINTAINER_PROJECT")
+    global SCOPE
     try:
+        SCOPE = os.environ.get("MAINTAINER_SCOPE", "pilot")
+        if SCOPE not in {"pilot", "non-major"}:
+            raise ValueError
         if mode not in {"audit", "review", "merge"} or (mode != "audit" and not repository_token):
             raise ValueError
         repository = GitHub(repository_token)
@@ -858,8 +1028,10 @@ def main():
     except APIError as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
         return 1
-    except OSError:
-        print("Cluster maintainer could not verify the live rollout.", file=sys.stderr)
+    except OSError as exc:
+        # The type and reason are what tell a network blip from a missing permission.
+        print(f"Cluster maintainer could not reach GitHub or the cluster: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
         return 1
     except (KeyError, ValueError, TypeError, IndexError):
         print("Cluster maintainer failed to verify or record GitHub state.", file=sys.stderr)

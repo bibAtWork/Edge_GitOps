@@ -367,7 +367,7 @@ class ScreenerSignalTests(unittest.TestCase):
                    "pr_candidate": False}
         with patch("pr_gate.Path") as mocked_path:
             mocked_path.return_value.read_text.return_value = json.dumps(handoff)
-            with self.assertRaisesRegex(ValueError, "does not propose"):
+            with self.assertRaisesRegex(ValueError, "active problem"):
                 validate_pr_candidate("rca.json")
 
 

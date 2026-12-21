@@ -122,20 +122,17 @@ flowchart TD
 - an `appVersion` that cannot be resolved, or a pin that cannot be ordered against it —
   the old `immich-postgresql` release pinned `17-vectorchord0.3.0-pgvectors0.3.0`, which was
   reported as unorderable rather than guessed at
-- the `manual-review` label, regardless of CVE posture. Most critical platform components
-  require review for minor and major updates; Immich and Paperless require review only for
-  major updates. The gate compares versions in those manifests directly as well, so label
-  arrival order cannot permit a disallowed update to merge. Allowed updates still need to
-  pass the image gate and required CI checks. PostgreSQL's two-part maintenance releases,
-  such as `16.15 -> 16.16`, count as patches.
+- a **major version step** (the `x` in `x.y.z`), by label or read directly from the
+  version fields, so the order in which labels arrive cannot let one through. Everything
+  below a major step is eligible, critical components included; `manual-review` still marks
+  those, but no longer holds them back. PostgreSQL's `16.15 -> 16.16` is not a major step,
+  and neither is a new digest.
 
-Renovate itself does not merge these PRs. The Trivy workflow queues the merge only after
-the image gate passes; GitHub then waits for the branch's required checks. For PRs that
-change Talos or Kubernetes version pins, the workflow also waits for the path-scoped
-Talos image check on that exact commit. A missing Factory image, failed check or timeout
-prevents auto-merge. Talos `1.14.1 → 1.14.3` is a **patch** update and eligible;
-`1.14.1 → 1.15.0` is a **minor** update and requires review. The workflow
-compares the Talos and Kubernetes version pins directly as well as checking labels.
+Renovate itself does not merge these PRs. The Trivy workflow attests the exact head and
+base once the image gate and the required checks pass, and the cluster maintainer merges
+(see [the runbook](runbooks/renovate-rollout-worker.md)). For PRs that change Talos or
+Kubernetes version pins, the required checks include the path-scoped Talos image check on
+that commit, and `scripts/ci/check_upgrade_major.py` refuses a major step of either.
 
 A genuinely chart-only update — the chart version moved and no image reference changed at
 either revision — still auto-merges on a `minor-update` label. The difference from the old
@@ -157,8 +154,8 @@ age gate while its image had not. The `appVersion` check is what closes it.
 The global 48-hour release-age gate applies when Renovate's datasource provides a release
 timestamp. With `minimumReleaseAgeBehaviour: timestamp-optional`, updates without a
 supported timestamp (including GHCR and Quay container tags) can still open PRs; their
-publication age is not verified by Renovate. The normal CI and version-specific
-`manual-review` gates still apply. This policy is shared by all components rather than
+publication age is not verified by Renovate. The normal CI, image gate and major-version
+hold still apply. This policy is shared by all components rather than
 exempting individual charts.
 
 ## 2. Continuous: scoped findings and change alerts

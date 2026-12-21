@@ -11,6 +11,25 @@ QUEUE = Path(os.environ.get("CAO_CREW_QUEUE", "/home/cao/crew-queue"))
 GATE_STATUS = Path(os.environ.get("CAO_GATE_STATUS", "/home/cao/gate-status.json"))
 INFRA_STATUS = Path(os.environ.get("CAO_INFRA_GATE_STATUS", "/home/cao/infra-gate-status.json"))
 STATES = ("queued", "running", "waiting", "completed", "needs_review")
+RECOVERY = Path(os.environ.get("CAO_RECOVERY_DIR", "/home/cao/recovery"))
+VERIFICATIONS = ("pending", "recovered", "recurred", "durable")
+
+
+def verification_counts():
+    """Count confirmed RCA causes by what later observations showed."""
+    counts = Counter()
+    for path in RECOVERY.glob("*.json"):
+        kind = path.name.split("-", 1)[0]
+        if kind not in ("screener", "infra"):
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        status = record.get("status") or ("recovered" if record.get("recovered") else "pending")
+        if status in VERIFICATIONS:
+            counts[(kind, status)] += 1
+    return counts
 
 
 def snapshot():
@@ -55,6 +74,13 @@ def snapshot():
         "# TYPE cao_sre_crew_last_completion_timestamp_seconds gauge",
         f"cao_sre_crew_last_completion_timestamp_seconds {latest_completion}",
     ))
+    verified = verification_counts()
+    lines.extend((
+        "# HELP cao_sre_rca_verifications Confirmed RCA causes by later observed outcome.",
+        "# TYPE cao_sre_rca_verifications gauge",
+    ))
+    lines.extend(f'cao_sre_rca_verifications{{crew="{kind}",status="{status}"}} {verified[(kind, status)]}'
+                 for kind in ("screener", "infra") for status in VERIFICATIONS)
     return "\n".join(lines) + "\n"
 
 

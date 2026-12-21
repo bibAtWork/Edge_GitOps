@@ -369,7 +369,14 @@ def version_fields(docs: List[Any], keys: set[str]) -> Dict[str, str]:
     return found
 
 
-def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int, str]]:
+def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int, str, int]]:
+    """Order a pinned version as (major, minor, patch, variant, rebuild).
+
+    The last field is the rebuild date some publishers append to a release tag
+    (longhornio's CSI sidecars: v4.13.1-20261210). A rebuild of the same release
+    is a patch-level step, and without the field two rebuilds compare equal, so
+    the gate would call a newer rebuild a change that needs review.
+    """
     if raw is None:
         return None
     if path.endswith((".image", ".imageName")):
@@ -378,10 +385,13 @@ def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int
             match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-bookworm))?", raw)
             if match:
                 return (int(match.group(1)), 0, int(match.group(2)),
-                        match.group(3) or "")
+                        match.group(3) or "", 0)
             return None
     version = semver(raw)
-    return (*version, "") if version else None
+    if not version:
+        return None
+    rebuild = re.fullmatch(r"v?\d+\.\d+\.\d+-(\d{8})", str(raw).strip())
+    return (*version, "", int(rebuild.group(1)) if rebuild else 0)
 
 
 def vectorchord_version(raw: Optional[str]) -> Optional[Tuple[int, int, int, int]]:
@@ -399,7 +409,11 @@ def critical_version_changes(file: str, base_docs: List[Any],
                              head_docs: List[Any],
                              patterns: List[re.Pattern[str]],
                              major_patterns: Optional[List[re.Pattern[str]]] = None) -> List[Dict[str, str]]:
-    """Enforce patch-only or major-only review before Renovate labels arrive."""
+    """Hold a major version step in the listed files before Renovate's label arrives.
+
+    Everything below a major step merges, so the check no longer depends on which of the two
+    file scopes a file is in; the scopes only say which files are read.
+    """
     tools_file = file == "bootstrap/ansible/group_vars/all.yml"
     patch_only = tools_file or any(pattern.search(file) for pattern in patterns)
     major_patterns = major_patterns if major_patterns is not None else major_only_file_patterns()
@@ -416,14 +430,11 @@ def critical_version_changes(file: str, base_docs: List[Any],
         if old == new:
             continue
         old_vector, new_vector = vectorchord_version(old), vectorchord_version(new)
-        if (major_only and not patch_only and old_vector and new_vector
+        if (old_vector and new_vector
                 and old_vector[:2] == new_vector[:2] and new_vector >= old_vector):
             continue
         before, after = patch_version(old, path), patch_version(new, path)
-        if (before and after and before[3] == after[3]
-                and ((patch_only and before[:2] == after[:2] and after > before)
-                     or (major_only and not patch_only and before[0] == after[0]
-                         and after >= before))):
+        if before and after and before[3] == after[3] and before[0] == after[0] and after >= before:
             continue
         changes.append({"file": file, "path": path,
                         "old": old or "(absent)", "new": new or "(absent)"})
@@ -533,9 +544,9 @@ def evaluate(result: Dict[str, Any], trivy: str, crane: str,
     verdict: Dict[str, Any] = {"pairs": [], "blockers": [], "merge": False}
 
     review_blockers = []
-    if "manual-review" in labels:
+    if "major-update" in labels:
         review_blockers.append(
-            "manual-review label present - human sign-off required")
+            "major-update label present - a major version needs a person")
 
     for change in result.get("critical_changes", []):
         review_blockers.append(

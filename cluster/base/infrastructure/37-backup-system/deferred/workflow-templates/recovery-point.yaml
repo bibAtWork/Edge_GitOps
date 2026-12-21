@@ -37,6 +37,8 @@ spec:
   # lock before a pod exists. The clock starts after the workflow-level lock
   # admits the run.
   activeDeadlineSeconds: 21600
+  # Database and file restore tests write to the same storage on this node.
+  parallelism: 1
   # Serialize scheduled, catch-up, and manual recovery points, so concurrent
   # scratch restores cannot saturate the single node's storage.
   synchronization:

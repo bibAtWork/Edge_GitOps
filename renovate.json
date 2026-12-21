@@ -10,6 +10,7 @@
   ],
   "labels": ["renovate"],
   "prHourlyLimit": 25,
+  "prConcurrentLimit": 100,
   "minimumReleaseAge": "48 hours",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "vulnerabilityAlerts": {
@@ -66,12 +67,12 @@
     },
     {
       "customType": "regex",
-      "description": "Longhorn image pins under values.image.longhorn and values.image.csi. The built-in helm-values/Flux heuristic only recognizes repository/tag blocks whose parent key ends in image, so manager, engine and the CSI sidecars are not extracted. This scoped fallback retains update coverage and the existing Longhorn group.",
+      "description": "Longhorn image pins under values.image.longhorn and values.image.csi. The built-in helm-values/Flux heuristic only recognizes repository/tag blocks whose parent key ends in image, so manager, engine and the CSI sidecars are not extracted. This scoped fallback retains update coverage and the existing Longhorn group. It reads release tags (v1.13.1) and the dated rebuilds of the CSI sidecars (v4.13.1-20261210), and nothing else, so a tag with another suffix is left alone rather than half read.",
       "managerFilePatterns": [
         "/^cluster/base/infrastructure/32-longhorn/helmrelease\\.yaml$/"
       ],
       "matchStrings": [
-        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+)"
+        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+(?:-\\d+)?)[ \\t]*(?:#[^\\n]*)?\\r?\\n"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
@@ -307,6 +308,11 @@
       "automerge": false
     },
     {
+      "description": "A digest update is not a major version. It gets the label the merge policy reads.",
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "addLabels": ["minor-update"]
+    },
+    {
       "description": "Critical versioned tools outside the platform manifests require review for minor and major updates. Patch updates remain eligible for the CI image gate.",
       "matchPackageNames": ["siderolabs/talos", "kubernetes/kubernetes", "/^fluxcd\\//", "fluxcd/flux2", "helm/helm", "ghcr.io/cloudnative-pg/postgresql", "/^(docker[.]io\\/)?chrislusf\\/seaweedfs$/"],
       "matchUpdateTypes": ["minor", "major"],
@@ -452,6 +458,24 @@
       "groupName": "longhorn"
     },
     {
+      "description": "The six Longhorn CSI sidecars are published as dated rebuilds (v4.13.1-20261210) between Longhorn releases to pick up base-image fixes. Docker versioning cannot order a tag with a different suffix, so it never proposed them; this versioning reads the rebuild as a build number, which lets the sidecars be maintained separately from the chart (ADR-009). The expression is the one scripts/ci/check_longhorn_chart_images.py enforces.",
+      "matchPackageNames": [
+        "/^(docker[.]io/)?longhornio/(csi-|livenessprobe)/"
+      ],
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<build>\\d+))?$"
+    },
+    {
+      "description": "A sidecar on another minor or major than the chart's was not matched to this Longhorn by longhornio. Only rebuilds and patch releases are proposed; a new minor arrives with the chart that ships it, where the cohort check compares it with the chart's own defaults.",
+      "matchPackageNames": [
+        "/^(docker[.]io/)?longhornio/(csi-|livenessprobe)/"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Move the victoria-metrics chart and its pinned images together. ADR-009 requires a chart and the images it packages to move in one change. The chart's appVersion and the pinned tags describe the same release, so a proposal that carries one without the other opens a window where the pin is a downgrade of the chart's own intent. Grouping by package file keeps them in a single branch whenever both updates are available together.",
       "matchFileNames": [
         "cluster/base/infrastructure/02-victoriametrics-stack/helmrelease.yaml"
@@ -499,9 +523,12 @@
       "groupName": "trivy-operator"
     },
     {
-      "description": "Move the system-upgrade-controller chart and its pinned images together. See the victoria-metrics rule above for the reasoning; ADR-009 requires this for every chart.",
+      "description": "Move the system-upgrade-controller chart and its pinned images together. See the victoria-metrics rule above for the reasoning; ADR-009 requires this for every chart. The kuberlr-kubectl Job image sits in this file too but belongs to the kuberlr-kubectl group: its other occurrences must change in the same pull request, and a file rule would otherwise take it away from that group.",
       "matchFileNames": [
         "cluster/base/infrastructure/15-system-upgrade-controller/operator/helmrelease.yaml"
+      ],
+      "matchPackageNames": [
+        "!docker.io/rancher/kuberlr-kubectl"
       ],
       "groupName": "system-upgrade-controller"
     },

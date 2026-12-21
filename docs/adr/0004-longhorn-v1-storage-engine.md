@@ -100,7 +100,8 @@ backups, and that makes the backup path load-bearing rather than optional.
 
 **Block replication must not stack on application replication.** Any workload that
 replicates at the application layer — CNPG streaming replication — gets the
-`longhorn-db` class with one replica and `strict-local` locality. Stacking them
+`longhorn-db` class with one replica and `best-effort` locality (`strict-local` until
+2026-12, when it was found to block live engine upgrades). Stacking them
 multiplies physical copies of every write for no added durability and adds a
 network round trip on commit.
 

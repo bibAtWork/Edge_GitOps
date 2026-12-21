@@ -224,6 +224,43 @@ def disabled(dep, file, config):
     return not any(enabled.values())
 
 
+def selected(rule, dep, file):
+    """Whether a packageRule's selectors match a dependency in a file."""
+    selectors = {"matchFileNames": file, "matchPackageNames": dep.get("packageName", dep.get("depName", ""))}
+    unknown = [key for key in rule if key.startswith("match") and key not in selectors]
+    if unknown:
+        raise ValueError("Unsupported grouping rule selectors: " + ", ".join(unknown))
+    return all(matches(rule[key], value) for key, value in selectors.items() if key in rule)
+
+
+def split_groups(extracted, config):
+    """Dependencies that a file rule files away from the group their package rule names.
+
+    A rule that groups by package says these updates travel in one pull request. A later rule that
+    groups a whole file does the same for every dependency in it, and wins for each of them, the
+    package's occurrence in that file included. The update then splits across two branches, and a
+    check that needs every occurrence changed together fails on both for ever. A file rule has to
+    leave such a package out (a "!name" entry); a rule that names packages and files is deliberate.
+    """
+    def names_packages(rule):
+        return any(not pattern.startswith("!") for pattern in rule.get("matchPackageNames", []))
+
+    rules = [rule for rule in config.get("packageRules", []) if "groupName" in rule]
+    errors = []
+    for file, deps in sorted(extracted.items()):
+        for dep in deps:
+            for index, rule in enumerate(rules):
+                if not names_packages(rule) or "matchFileNames" in rule or not selected(rule, dep, file):
+                    continue
+                for later in rules[index + 1:]:
+                    # A rule that only leaves packages out is still a file rule.
+                    if "matchFileNames" in later and not names_packages(later) and selected(later, dep, file):
+                        errors.append(f"{file}: {dep.get('depName')} is grouped as {rule['groupName']!r}, but the "
+                                      f"file rule for {later['groupName']!r} takes it from that group; exclude it "
+                                      f"there with matchPackageNames [\"!{dep.get('depName')}\"]")
+    return sorted(set(errors))
+
+
 def covers(pin, dep, text, config):
     # ensureGithubToken annotates otherwise valid extractions even in extract
     # mode. No lookup occurs here; the installed GitHub App supplies credentials
@@ -318,7 +355,7 @@ def coverage_errors(pins, extracted, files, config, exceptions):
         if (pin.file, pin.field) not in covered and (pin.file, pin.field) not in decisions:
             errors.append(f"{pin.file}:{pin.line}: {pin.field}={pin.value!r} is not extracted by an enabled "
                           "Renovate manager; use a built-in manager, add a custom manager, or document maintenance")
-    return errors
+    return errors + split_groups(extracted, config)
 
 
 def source_files(root):

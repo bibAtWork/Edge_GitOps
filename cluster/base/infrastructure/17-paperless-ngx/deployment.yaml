@@ -183,6 +183,9 @@ spec:
             httpGet:
               path: /
               port: http
+              httpHeaders:
+                - name: Host
+                  value: paperless.homelab.data-harness.org
             initialDelaySeconds: 60
             failureThreshold: 10
             periodSeconds: 30
@@ -190,6 +193,9 @@ spec:
             httpGet:
               path: /
               port: http
+              httpHeaders:
+                - name: Host
+                  value: paperless.homelab.data-harness.org
             initialDelaySeconds: 60
             periodSeconds: 10
           volumeMounts:

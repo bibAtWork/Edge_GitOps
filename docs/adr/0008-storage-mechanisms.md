@@ -9,7 +9,7 @@
 Three storage mechanisms were in use, and only two of them were chosen deliberately.
 
 - **Longhorn** — replicated block storage, three StorageClasses: `longhorn` (general),
-  `longhorn-db` (`strict-local`, `Retain`, for databases that replicate at the application
+  `longhorn-db` (`best-effort`, `Retain`, for databases that replicate at the application
   layer), and `longhorn-static` (`Delete`, for the throwaway volumes the nightly restore-test
   creates).
 - **SeaweedFS** — S3 object storage, backed by its own Talos user volume on the NVMe.

@@ -26,7 +26,9 @@ class RenovateRolloutTests(unittest.TestCase):
         renovate = {"author": {"is_bot": True, "login": "app/renovate"}, "isCrossRepository": False,
                     "baseRefName": "ops/talos_linux", "labels": [{"name": "minor-update"}]}
         self.assertIsNone(review_reason(renovate))
-        for label in ("manual-review", "major-update", "rollout-regression"):
+        # A critical component is no longer held for its label alone.
+        self.assertIsNone(review_reason(renovate | {"labels": [{"name": "minor-update"}, {"name": "manual-review"}]}))
+        for label in ("major-update", "rollout-regression"):
             with self.subTest(label=label):
                 self.assertEqual(review_reason(renovate | {"labels": [{"name": "minor-update"}, {"name": label}]}),
                                  "held for human review")

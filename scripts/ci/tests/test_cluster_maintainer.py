@@ -7,7 +7,7 @@ from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 MODULE = (
@@ -30,7 +30,7 @@ def renovate_pr():
         "state": "open",
         "user": {"login": "renovate[bot]", "type": "Bot"},
         "base": {"ref": worker.BRANCH},
-        "head": {"sha": HEAD, "repo": {"full_name": worker.REPO}},
+        "head": {"sha": HEAD, "ref": "renovate/example", "repo": {"full_name": worker.REPO}},
         "labels": [{"name": "minor-update"}],
         "draft": False,
         "mergeable_state": "clean",
@@ -204,23 +204,46 @@ class PilotTest(unittest.TestCase):
         github.request.assert_not_called()
 
 
+DAGSTER_OLD = "docker.io/dagster/dagster-k8s:1.13.30@sha256:" + "a" * 64
+DAGSTER_NEW = "docker.io/dagster/dagster-k8s:1.13.31@sha256:" + "b" * 64
+DAGSTER_FILES = [{"filename": "cluster/base/applications/lakehouse/dagster.yaml", "status": "modified",
+                  "patch": "\n".join(f"@@ -{n},1 +{n},1 @@\n-          image: {DAGSTER_OLD}\n"
+                                     f"+          image: {DAGSTER_NEW}" for n in (29, 50, 100))}]
+
+
 class PolicyTest(unittest.TestCase):
+    DAGSTER_OLD, DAGSTER_NEW, DAGSTER_FILES = DAGSTER_OLD, DAGSTER_NEW, DAGSTER_FILES
+
     @patch.object(worker, "workload_preflight", return_value="dagster")
     @patch.object(worker, "approval", return_value=False)
-    def test_explicit_workload_approval_remains_bound_to_the_diff_and_security_scan(self, approval, preflight):
-        pr = renovate_pr() | {"number": 1365}
+    def test_workload_approval_follows_the_diff_not_the_pr_number(self, approval, preflight):
+        pr = renovate_pr() | {"number": 4711}
         github = Mock()
         github.pages.return_value = [{"filename": "other.yaml", "status": "modified", "patch": "-a\n+b"}]
-        self.assertEqual(worker.classify(github, pr, BASE), ("human review (approved patch changed)", None))
+        outcome, version = worker.classify(github, pr, BASE)
+        self.assertIsNone(version)
         preflight.assert_not_called()
-        with patch.object(worker.approved_rollout, "approved_patch", return_value="dagster"):
-            self.assertEqual(worker.classify(github, pr, BASE),
-                             ("awaiting current CI and workload security attestation", None))
-        approval.assert_called_once_with(github, 1365, HEAD, BASE, reviewed_workload=True)
+        self.assertNotIn(call(github, 4711, HEAD, BASE, reviewed_workload=True), approval.call_args_list)
+        approval.reset_mock()
+        github.pages.side_effect = [self.DAGSTER_FILES, []]
+        self.assertEqual(worker.classify(github, pr, BASE),
+                         ("awaiting current CI and workload security attestation", None))
+        approval.assert_called_once_with(github, 4711, HEAD, BASE, reviewed_workload=True)
+
+    @patch.object(worker, "workload_preflight", return_value="dagster")
+    @patch.object(worker, "approval", return_value=True)
+    def test_a_branch_with_an_earlier_rollout_regression_stays_with_a_human(self, approval, preflight):
+        github = Mock()
+        github.pages.side_effect = [self.DAGSTER_FILES,
+                                    [{"merged_at": "2026-12-01T00:00:00Z", "labels": [{"name": "rollout-regression"}]}]]
+        outcome, version = worker.classify(github, renovate_pr(), BASE)
+        self.assertEqual(outcome, "human review (previous rollout regression for this Renovate branch)")
+        self.assertIsNone(version)
+        preflight.assert_not_called()
 
     def test_rollout_checks_the_expected_init_image_and_all_ready_replicas(self):
         rollout = worker.approved_rollout
-        image = rollout.DAGSTER_NEW
+        image = self.DAGSTER_NEW
         deployment = {"metadata": {"generation": 2}, "spec": {"replicas": 1, "template": {"spec": {
             "containers": [{"name": "web", "image": image}, {"name": "daemon", "image": image}],
             "initContainers": [{"name": "prepare-home", "image": image}],
@@ -228,8 +251,64 @@ class PolicyTest(unittest.TestCase):
                          "readyReplicas": 1, "availableReplicas": 1}}
         names = ("prepare-home", "web", "daemon")
         self.assertTrue(rollout.workload_ready(deployment, "deployments", names, image))
-        deployment["spec"]["template"]["spec"]["initContainers"][0]["image"] = rollout.DAGSTER_OLD
+        deployment["spec"]["template"]["spec"]["initContainers"][0]["image"] = self.DAGSTER_OLD
         self.assertFalse(rollout.workload_ready(deployment, "deployments", names, image))
+
+    def test_a_finished_job_counts_only_when_complete_clean_and_on_the_expected_image(self):
+        rollout = worker.approved_rollout
+        job = {"metadata": {"generation": 1}, "status": {"succeeded": 1},
+               "spec": {"template": {"spec": {"containers": [{"name": "create-buckets", "image": "amazon/aws-cli:2.44.2"}]}}}}
+        names = ("create-buckets",)
+        self.assertTrue(rollout.workload_ready(job, "jobs", names, "amazon/aws-cli:2.44.2"))
+        self.assertFalse(rollout.workload_ready(job, "jobs", names, "amazon/aws-cli:2.45.0"))
+        for status in ({}, {"succeeded": 1, "failed": 1}, {"succeeded": 1, "active": 1}, {"active": 1}):
+            self.assertFalse(rollout.workload_ready({**job, "status": status}, "jobs", names, "amazon/aws-cli:2.44.2"))
+
+    def test_a_job_is_no_baseline_because_it_is_deleted_after_it_finishes(self):
+        rollout = worker.approved_rollout
+        update = worker.WorkloadUpdate("aws-cli", "amazon/aws-cli:2.42.5", "amazon/aws-cli:2.44.2")
+        applied = {"status": {"lastAppliedRevision": f"ops/talos_linux@sha1:{BASE}"}}
+        paths = []
+
+        def kube_get(path):
+            paths.append(path)
+            if "/jobs/" in path:
+                raise AssertionError("baseline must not read the Job")
+            return applied
+
+        with patch.object(rollout, "kube_get", side_effect=kube_get), patch.object(rollout, "ready", return_value=True):
+            self.assertTrue(rollout.snapshot(update, BASE))
+        with patch.object(rollout, "kube_get", return_value=applied), patch.object(rollout, "ready", return_value=True), \
+                patch.object(rollout, "workload_ready", return_value=False) as job_ready:
+            self.assertFalse(rollout.snapshot(update, BASE, candidate=True))
+        job_ready.assert_called_once()
+
+    def test_rollout_reads_jobs_from_the_batch_api(self):
+        rollout = worker.approved_rollout
+        update = worker.WorkloadUpdate("aws-cli", "amazon/aws-cli:2.42.5", "amazon/aws-cli:2.44.2")
+        paths = []
+        applied = {"status": {"lastAppliedRevision": f"ops/talos_linux@sha1:{BASE}"}}
+        with patch.object(rollout, "kube_get", side_effect=lambda path: paths.append(path) or applied), \
+                patch.object(rollout, "ready", return_value=True), patch.object(rollout, "workload_ready", return_value=True):
+            rollout.snapshot(update, BASE, candidate=True)
+        self.assertEqual(paths[-1], "/apis/batch/v1/namespaces/seaweedfs/jobs/seaweedfs-bucket-init")
+
+    def test_rollout_expects_the_images_the_diff_decided_not_a_built_in_pair(self):
+        update = worker.workload_update(self.DAGSTER_FILES)
+        self.assertEqual((update.old, update.new), (self.DAGSTER_OLD, self.DAGSTER_NEW))
+        seen = []
+        rollout = worker.approved_rollout
+
+        def fake_ready(item, kind, containers, image):
+            seen.append(image)
+            return True
+
+        ready = {"metadata": {"name": "x"}, "status": {"lastAppliedRevision": f"ops/talos_linux@sha1:{BASE}"}}
+        with patch.object(rollout, "kube_get", return_value=ready), patch.object(rollout, "ready", return_value=True), \
+                patch.object(rollout, "workload_ready", side_effect=fake_ready):
+            rollout.snapshot(update, BASE, candidate=True)
+            rollout.snapshot(update, BASE)
+        self.assertEqual(seen, [self.DAGSTER_NEW, self.DAGSTER_OLD])
 
     def test_isolated_preflight_requires_the_exact_run_and_successful_test_step(self):
         github = Mock()
@@ -396,6 +475,58 @@ class PolicyTest(unittest.TestCase):
             f"{worker.SOURCE}/pulls/123/merge", {"sha": HEAD, "merge_method": "squash"}, "PUT",
         )
         audit.record.assert_called_with(123, HEAD, BASE, "merged (CI-only pilot)", HEAD)
+
+
+class RebaseRequestTest(unittest.TestCase):
+    OPA = [{"filename": worker.OPA_WORKFLOW, "status": "modified", "patch": (
+        "@@ -35,7 +35,7 @@\n       - name: Install OPA\n         run: |\n"
+        "-          VERSION=v1.22.4\n+          VERSION=v1.23.0\n")}]
+
+    def behind(self, **changes):
+        return renovate_pr() | {"mergeable_state": "behind"} | changes
+
+    def test_only_a_stale_pr_with_a_diff_the_maintainer_can_merge_asks_for_a_rebase(self):
+        self.assertTrue(worker.wants_rebase(self.behind(), self.OPA))
+        self.assertFalse(worker.wants_rebase(renovate_pr(), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(mergeable_state="dirty"), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(draft=True), self.OPA))
+        self.assertFalse(worker.wants_rebase(self.behind(), []))
+        unrelated = [{"filename": "cluster/base/other.yaml", "status": "modified", "patch": "-a\n+b"}]
+        self.assertFalse(worker.wants_rebase(self.behind(), unrelated))
+
+    def test_a_pr_that_already_asked_is_not_asked_again(self):
+        labeled = self.behind(labels=[{"name": "minor-update"}, {"name": worker.REBASE_LABEL}])
+        self.assertFalse(worker.wants_rebase(labeled, self.OPA))
+
+    @patch.object(worker, "classify", return_value=("awaiting current CI and security approval", None))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_reconcile_asks_for_one_rebase_and_audits_it(self, branch_head, classify):
+        github, audit = Mock(), Mock()
+        audit.entries = {}
+        other = renovate_pr() | {"number": 124}
+        github.pages.side_effect = lambda path, *args: (
+            [renovate_pr(), other] if "/files" not in path else self.OPA)
+        github.request.return_value = self.behind()
+        worker.reconcile(github, audit, "merge")
+        labels = [c for c in github.request.call_args_list if c.args[0].endswith("/labels")]
+        self.assertEqual(len(labels), 1)
+        self.assertEqual(labels[0].args[1], {"labels": [worker.REBASE_LABEL]})
+        audit.record.assert_any_call(123, HEAD, BASE, "rebase requested")
+
+    @patch.object(worker, "classify", return_value=("awaiting current CI and security approval", None))
+    @patch.object(worker, "branch_head", return_value=BASE)
+    def test_a_pending_rebase_request_blocks_new_ones_and_audit_mode_never_asks(self, branch_head, classify):
+        github, audit = Mock(), Mock()
+        audit.entries = {}
+        pending = renovate_pr() | {"number": 125, "labels": [{"name": worker.REBASE_LABEL}]}
+        github.pages.side_effect = lambda path, *args: [renovate_pr(), pending] if "/files" not in path else self.OPA
+        github.request.return_value = self.behind()
+        worker.reconcile(github, audit, "merge")
+        self.assertFalse(any(c.args[0].endswith("/labels") for c in github.request.call_args_list))
+        github.request.reset_mock()
+        github.pages.side_effect = lambda path, *args: [renovate_pr()] if "/files" not in path else self.OPA
+        worker.reconcile(github, audit, "audit")
+        self.assertFalse(any(c.args[0].endswith("/labels") for c in github.request.call_args_list))
 
 
 class RetryTest(unittest.TestCase):

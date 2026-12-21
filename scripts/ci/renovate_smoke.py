@@ -204,6 +204,70 @@ def otel(box, image, read):
     box.run(FIXTURE_PYTHON, "/probe.py", "send", entrypoint="python3", mounts=[(probe, "/probe.py")])
 
 
+LOCAL_PATH_DIRECTORY = "cluster/base/infrastructure/00-local-path-provisioner"
+LOCAL_PATH_NAMESPACE = "local-path-storage"
+ISOLATED_CONTEXT = "kind-renovate-review"
+
+
+def kubectl(context, *args):
+    """Run kubectl against a context, or without one for commands that need no cluster."""
+    command = ("kubectl", *(("--context", context) if context else ()), *args)
+    result = subprocess.run(command, timeout=240, text=True, encoding="utf-8", capture_output=True)
+    if result.returncode:
+        # The reviewer prints this, so keep the cause: a bare "command failed" hides what to fix.
+        summary = (result.stderr or result.stdout).strip().splitlines()[-4:]
+        raise RuntimeError(f"kubectl {args[0]} failed: {' '.join(summary)[:380]}")
+    return result.stdout
+
+
+def repository_files(revision, directory):
+    """The text of every file under a directory at a revision, keyed by path."""
+    listing = subprocess.run(("git", "ls-tree", "-r", "--name-only", revision, "--", directory),
+                             check=True, text=True, encoding="utf-8", capture_output=True, timeout=60)
+    return {name: subprocess.run(("git", "show", f"{revision}:{name}"), check=True, text=True,
+                                 encoding="utf-8", capture_output=True, timeout=60).stdout
+            for name in listing.stdout.splitlines()}
+
+
+def local_path(context, image, head, directory):
+    """Run the provisioner exactly as the PR proposes it, then create and delete a real volume.
+
+    The cluster maintainer reads the same canary Job after the merge, so this is the same
+    request on both sides. kind ships its own provisioner in this namespace; it is replaced.
+    """
+    if context != ISOLATED_CONTEXT:
+        raise ValueError("The provisioner test needs the isolated CI cluster")
+    files = repository_files(head, LOCAL_PATH_DIRECTORY)
+    for name, text in files.items():
+        path = Path(directory) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    manifests = Path(directory) / "local-path.yaml"
+    manifests.write_text(kubectl(None, "kustomize", str(Path(directory) / LOCAL_PATH_DIRECTORY)),
+                         encoding="utf-8")
+    ns = ("--namespace", LOCAL_PATH_NAMESPACE)
+    for kind, name in (("deployment", "local-path-provisioner"), ("configmap", "local-path-config")):
+        kubectl(context, "delete", kind, name, *ns, "--ignore-not-found")
+    kubectl(context, "apply", "-f", str(manifests))
+    kubectl(context, "rollout", "status", "deployment/local-path-provisioner", *ns, "--timeout=180s")
+    running = kubectl(context, "get", "pods", *ns, "-l", "app=local-path-provisioner", "-o",
+                      "jsonpath={.items[*].spec.containers[*].image}").split()
+    if running != [image]:
+        raise RuntimeError(f"The provisioner runs {running}, not the candidate {image}")
+    kubectl(context, "create", "job", "ci-canary", *ns, "--from=cronjob/local-path-canary")
+    kubectl(context, "wait", "--for=condition=complete", "job/ci-canary", *ns, "--timeout=180s")
+    claims = kubectl(context, "get", "pvc", *ns, "-o",
+                     'jsonpath={range .items[*]}{.metadata.name} {.spec.volumeName}{"\\n"}{end}')
+    volumes = [line.split()[1] for line in claims.splitlines()
+               if line.startswith("ci-canary-") and len(line.split()) == 2]
+    if len(volumes) != 1:
+        raise RuntimeError(f"Expected one volume for the canary, found {len(volumes)}")
+    # Deleting the Job deletes its pod, the pod's claim and, through the delete helper pod,
+    # the volume. A provisioner that creates but cannot delete fails here.
+    kubectl(context, "delete", "job", "ci-canary", *ns)
+    kubectl(context, "wait", "--for=delete", f"pv/{volumes[0]}", "--timeout=180s")
+
+
 def fixture(profile, base, read_at):
     from scripts.ci.renovate_workload_review import INFRA, OTEL, pod
 
@@ -222,7 +286,9 @@ def fixture(profile, base, read_at):
     return lambda _: "docker.io/library/postgres:16.15-bookworm"
 
 
-def verify(profile, image, base, read_at, directory):
+def verify(profile, image, base, read_at, directory, head=None, context=None):
+    if profile == "local-path":
+        return local_path(context, image, head, directory)
     cases = {"aws-cli": aws_cli, "keycloak": keycloak, "dagster": dagster, "otel": otel}
     with isolated(directory) as box:
         cases[profile](box, image, fixture(profile, base, read_at))
