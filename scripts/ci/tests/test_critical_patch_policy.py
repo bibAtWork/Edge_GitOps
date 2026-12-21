@@ -55,6 +55,23 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         after["spec"]["values"]["image"]["tag"] = "v1.20.5"
         self.assertEqual(self.changes(file, before, after), [])
 
+    def test_a_newer_rebuild_of_a_release_tag_is_a_patch_step(self):
+        file = "cluster/base/infrastructure/32-longhorn/helmrelease.yaml"
+        tag = lambda value: {"kind": "HelmRelease", "metadata": {"name": "longhorn"},
+                             "spec": {"values": {"image": {"csi": {"attacher": {"tag": value}}}}}}
+        old = "v4.13.1-20261126"
+        self.assertEqual(self.changes(file, tag(old), tag("v4.13.1-20261210")), [])
+        # The plain release tag is the oldest build of its release.
+        self.assertEqual(self.changes(file, tag("v4.13.1"), tag("v4.13.1-20261210")), [])
+        self.assertEqual(self.changes(file, tag(old), tag("v4.13.2-20260101")), [])
+        # A rebuild that goes back, or a step to another minor or major, still needs review.
+        self.assertEqual(len(self.changes(file, tag("v4.13.1-20261210"), tag(old))), 1)
+        self.assertEqual(len(self.changes(file, tag(old), tag("v4.14.0-20261210"))), 1)
+        self.assertEqual(len(self.changes(file, tag(old), tag("v5.0.0-20261210"))), 1)
+        # A tag that merely resembles a rebuild is not one.
+        self.assertEqual(len(self.changes(file, tag("v4.13.1-rc1"), tag("v4.14.0-rc1"))), 1)
+        self.assertEqual(self.changes(file, tag("v4.13.1-rc1"), tag("v4.13.1-rc1")), [])
+
     def test_postgresql_two_part_maintenance_release_is_patch(self):
         file = "cluster/base/applications/lakehouse/deferred/postgres.yaml"
         image = "ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm"
