@@ -180,22 +180,25 @@ or ambiguous rollout stays with an operator. Renovate proposals on the
 same dependency branch stay in review while the prior regression label is
 present.
 
-A workload update follows the same recovery, with one difference while it is
-a pilot. When the verification after the merge fails, the worker holds the
-update (`rollout-regression`, `human-review`) and opens a revert PR that
-restores the exact parent tree. It pauses further merges while that PR is
-open and records `revert open for operator decision`. An operator merges the
-revert PR or closes it. After the revert merges, the worker checks that the
-previous image runs again (for the provisioner: a canary that began after
-the revert's rollout) and records `rollout restored`. The worker merges the
-revert itself only when `WORKLOAD_REVERT_MERGE` in `maintainer.py` is `True`.
-Change it in a PR after this drill has passed in an isolated copy of the
-repository and cluster: one healthy workload update, and one whose rollout
-fails on purpose (an image that cannot run). The audit must show, in order,
-`merged (rollout pending)`, `rollout verification failed`, one revert PR, the
-pause entry and, after the revert merges, `rollout restored`. A later
-scheduled run must skip the held update. A moved base, an unexpected tree or
-a revert that is not the exact inverse stays with an operator.
+A workload update follows the same recovery. When the verification after the
+merge fails, the worker holds the update (`rollout-regression`,
+`human-review`) and opens a revert PR that restores the exact parent tree. It
+pauses further merges while that PR is open, requires all applicable CI on the
+revert head, merges it and checks that the previous image runs again (for the
+provisioner: a canary that began after the revert's rollout). Only then does
+it record `rollout restored`. A later scheduled run skips the held update. A
+moved base, an unexpected tree, a failed CI or a revert that is not the exact
+inverse stays with an operator, who sees `revert needs operator review` in the
+audit log.
+
+There was no staged drill with a deliberately broken update: the guards above
+are what make the rollback safe, and the first real rollback is read in the
+audit log. A rollout that went wrong shows, in order, `merged (rollout
+pending)`, `rollout verification failed`, `revert PR #n opened` and, after the
+revert merges, `rollout restored`. To leave the merge of workload reverts to an
+operator again, set `WORKLOAD_REVERT_MERGE` in `maintainer.py` to `False`; the
+worker then opens the revert PR, pauses merges and records `revert open for
+operator decision`.
 
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.

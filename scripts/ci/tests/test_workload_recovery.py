@@ -100,6 +100,16 @@ class RevertHandlingTest(unittest.TestCase):
         github.request.assert_not_called()
         audit.record.assert_called_once_with(123, HEAD, BASE, "revert open for operator decision")
 
+    def test_a_workload_revert_is_handled_by_the_worker_unless_the_switch_is_turned_off(self):
+        # No patched flag: this is what the deployed worker does.
+        github, audit = Mock(), Mock()
+        pr = renovate_pr() | {"number": 124, "head": {"ref": REVERT_REF, "sha": HEAD}}
+        with patch.object(worker, "recovery_context", return_value=(renovate_pr(), UPDATE, FAILED, TREE, FILES)):
+            self.assertTrue(worker.WORKLOAD_REVERT_MERGE)
+            worker.reconcile_recovery(github, [pr], BASE, audit)
+        self.assertTrue(github.request.called)
+        self.assertNotIn("revert open for operator decision", [call.args[3] for call in audit.record.call_args_list])
+
     def test_the_switch_hands_workload_reverts_to_the_worker_like_chart_reverts(self):
         _, github, _ = self.pending(UPDATE, flag=True)
         self.assertTrue(github.request.called)

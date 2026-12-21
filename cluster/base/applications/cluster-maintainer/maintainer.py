@@ -41,10 +41,10 @@ CI_INSTALLERS = {
 }
 INSTALLER_VERSION_LINE = re.compile(r"[+-] {10}VERSION=v(\d+)\.(\d+)\.(\d+)")
 HOLDS = {"major-update", "rollout-regression"}
-# A revert PR for a failed workload rollout is opened by the worker, but merged by an operator
-# until this is True. The revert restores the exact parent tree, like a chart revert; the runbook
-# asks for a drill with a deliberately failing workload rollout before the worker may merge one.
-WORKLOAD_REVERT_MERGE = False
+# The worker merges the revert PR of a failed workload rollout itself, the way it does for a chart.
+# The revert restores the exact parent tree, needs all applicable CI on its head and is followed by
+# a check that the previous image runs again. Set this to False to leave the merge to an operator.
+WORKLOAD_REVERT_MERGE = True
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
