@@ -51,6 +51,15 @@ class DefinitionTest(unittest.TestCase):
                 self.assertIn(name, applications)
                 self.assertNotIn(name, rule["expr"])
 
+    def test_a_condition_must_have_held_a_window_ago(self):
+        # A series born a minute ago satisfies min_over_time(...[10m]) at once; without the
+        # offset every rollout would be reported as broken.
+        for rule in self.rules:
+            signal = rule.get("labels", {}).get("signal")
+            if signal in {"waiting", "not-ready", "pending", "function"}:
+                with self.subTest(signal=signal):
+                    self.assertRegex(rule["expr"], r"offset (5|10|15)m")
+
     def test_silence_is_not_health(self):
         self.assertIn("homelab:sensors_up", [r["record"] for r in self.rules])
         self.assertIn("absent(homelab:sensors_up)",
