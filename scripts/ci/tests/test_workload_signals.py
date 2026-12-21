@@ -222,6 +222,44 @@ class MergeGateTest(unittest.TestCase):
         self.assertIn("waiting: broken workloads: demo/web waiting", decisions)
 
 
+class FunctionCheckTest(unittest.TestCase):
+    """A check is a probe plus the two permissions that let the prober reach it."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = ROOT / "cluster/base/infrastructure/38-function-checks"
+        documents = [d for d in yaml.safe_load_all((folder / "checks.yaml").read_text(encoding="utf-8")) if d]
+        cls.probes = [d for d in documents if d["kind"] == "VMProbe"]
+        cls.ingress = {d["metadata"]["namespace"]: d["spec"] for d in documents if d["kind"] == "CiliumNetworkPolicy"}
+        cls.egress = yaml.safe_load((folder / "egress.yaml").read_text(encoding="utf-8"))["spec"]["egress"]
+
+    def test_every_probe_is_labelled_for_the_sensor(self):
+        for probe in self.probes:
+            labels = probe["spec"]["targets"]["staticConfig"]["labels"]
+            with self.subTest(probe=probe["metadata"]["name"]):
+                self.assertEqual(labels["homelab_check"], "true")
+                self.assertTrue(labels["app"])
+                self.assertIn(labels["target_namespace"], self.ingress)
+
+    def test_the_prober_may_reach_exactly_what_the_checks_allow_in(self):
+        reachable = {(rule["toEndpoints"][0]["matchLabels"]["io.kubernetes.pod.namespace"],
+                      rule["toPorts"][0]["ports"][0]["port"]) for rule in self.egress[1:]}
+        allowed = {(namespace, spec["ingress"][0]["toPorts"][0]["ports"][0]["port"])
+                   for namespace, spec in self.ingress.items()}
+        self.assertEqual(reachable, allowed)
+
+    def test_the_prober_cannot_reach_object_storage(self):
+        self.assertNotIn("seaweedfs", str(self.egress))
+
+    def test_every_critical_application_has_a_function_check(self):
+        checked = {probe["spec"]["targets"]["staticConfig"]["labels"]["target_namespace"] for probe in self.probes}
+        applications = {"16-immich": "immich", "17-paperless-ngx": "paperless", "26-keycloak": "keycloak"}
+        for component, namespace in applications.items():
+            with self.subTest(component=component):
+                self.assertTrue(guard.CATALOG["components"][component]["critical"])
+                self.assertIn(namespace, checked)
+
+
 class NetworkTest(unittest.TestCase):
     def test_the_worker_may_reach_the_metrics_store_and_is_let_in(self):
         worker_yaml = (MAINTAINER / "worker.yaml").read_text(encoding="utf-8")
