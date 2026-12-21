@@ -110,6 +110,31 @@ class RenovateCoverage(unittest.TestCase):
         pins = coverage.inventory(files)
         self.assertEqual({p.name for p in pins}, {"community.general", "actions/setup-node", "node"})
 
+    def test_the_longhorn_fallback_reads_plain_release_tags_and_leaves_dated_rebuilds_alone(self):
+        # The six CSI sidecars are dated rebuilds that follow the chart. A pattern that reads only the
+        # leading release part would report a version the file does not contain and let an update
+        # replace half of the tag.
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        manager = next(m for m in config["customManagers"] if "longhornio" in str(m.get("matchStrings")))
+        expression = re.compile(manager["matchStrings"][0].replace("(?<", "(?P<"))
+        found = lambda text: [m["currentValue"] for m in expression.finditer(text)]
+        pins = "repository: longhornio/longhorn-manager\n          tag: v1.13.1\n          repository: longhornio/csi-attacher\n          tag: v4.13.1-20261210\n"
+        self.assertEqual(found(pins), ["v1.13.1"])
+        self.assertEqual(found("repository: longhornio/longhorn-engine\n  tag: v1.13.1 # comment\n"), ["v1.13.1"])
+        self.assertEqual(found("repository: longhornio/longhorn-engine\r\n  tag: v1.13.1\r\n"), ["v1.13.1"])
+
+    def test_the_longhorn_sidecar_pins_are_documented_as_following_the_chart(self):
+        root = Path(__file__).resolve().parents[3]
+        exceptions = json.loads((root / ".github/renovate-coverage/exceptions.json").read_text(encoding="utf-8"))
+        release = "cluster/base/infrastructure/32-longhorn/helmrelease.yaml"
+        pinned = {p.field: p for p in coverage.inventory({release: (root / release).read_text(encoding="utf-8")})}
+        sidecars = {field for field in pinned if ".image.csi." in field}
+        derived = {e["field"] for e in exceptions if e["file"] == release}
+        self.assertEqual(sidecars, derived)
+        for entry in exceptions:
+            if entry["file"] == release:
+                self.assertEqual(entry["source"]["field"], "document[1].spec.chart.spec.version")
+
     def test_a_file_group_may_not_take_a_package_out_of_its_package_group(self):
         package = {"matchPackageNames": ["nginx"], "groupName": "web"}
         file_rule = {"matchFileNames": ["cluster/*.yaml"], "groupName": "app"}
