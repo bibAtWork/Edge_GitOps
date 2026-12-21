@@ -116,6 +116,9 @@ class RenovateCoverage(unittest.TestCase):
         # replace half of the tag.
         config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
         manager = next(m for m in config["customManagers"] if "longhornio" in str(m.get("matchStrings")))
+        # Renovate validates these with RE2, which has no lookahead or lookbehind: the config validator
+        # rejects the whole file when one is present.
+        self.assertNotRegex(manager["matchStrings"][0], r"\(\?[!=]|\(\?<[!=]")
         expression = re.compile(manager["matchStrings"][0].replace("(?<", "(?P<"))
         found = lambda text: [m["currentValue"] for m in expression.finditer(text)]
         pins = "repository: longhornio/longhorn-manager\n          tag: v1.13.1\n          repository: longhornio/csi-attacher\n          tag: v4.13.1-20261210\n"
