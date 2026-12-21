@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac.yaml
+  - cronjob.yaml
+# The script is held in a ConfigMap, as the cluster-maintainer's is. The generated name carries
+# a content hash, so a change to migrate.py is a new ConfigMap and the next run uses it.
+configMapGenerator:
+  - name: longhorn-locality-migration-code
+    namespace: longhorn-system
+    files:
+      - migrate.py

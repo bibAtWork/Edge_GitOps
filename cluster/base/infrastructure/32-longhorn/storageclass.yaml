@@ -10,6 +10,11 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: longhorn-db
+  annotations:
+    # A StorageClass's parameters cannot be changed in place. This tells Flux to delete and
+    # recreate it when the apply is refused for that reason, which is what the move from
+    # strict-local to best-effort needed. Existing volumes keep their own settings.
+    kustomize.toolkit.fluxcd.io/force: enabled
 provisioner: driver.longhorn.io
 allowVolumeExpansion: true
 # Retain, not Delete: a stray PVC deletion must not destroy PGDATA. Deleted PVCs
@@ -20,11 +25,17 @@ volumeBindingMode: WaitForFirstConsumer
 parameters:
   numberOfReplicas: "1"
   staleReplicaTimeout: "2880"
-  # strict-local pins engine and replica to the same node, so a commit does not
-  # take a network round trip. Correct whenever the database owns its own HA --
-  # stacking CNPG streaming replication on replicated Longhorn volumes multiplies
-  # physical copies of every write for no added durability.
-  dataLocality: "strict-local"
+  # best-effort keeps the replica on the node the volume is attached to when it can,
+  # so a commit takes no network round trip. This was strict-local, which promises the
+  # same on a single node but has a cost that showed on the first engine release: Longhorn
+  # refuses to upgrade the engine of a strict-local volume while it is attached, so every
+  # database stayed on the old engine until it was stopped. With one replica and one node
+  # the placement is identical, and best-effort upgrades live. The one replica stays
+  # correct whenever the database owns its own HA -- stacking CNPG streaming replication on
+  # replicated Longhorn volumes multiplies physical copies of every write for no added
+  # durability. Volumes that were created strict-local are converted by
+  # locality-migration/, which only works while a volume is detached.
+  dataLocality: "best-effort"
   fsType: "ext4"
 ---
 # Scratch class. The opposite trade from both classes above, deliberately: this
@@ -41,11 +52,14 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: longhorn-scratch
+  annotations:
+    # See longhorn-db: parameters cannot be changed in place.
+    kustomize.toolkit.fluxcd.io/force: enabled
 provisioner: driver.longhorn.io
 allowVolumeExpansion: false
 reclaimPolicy: Delete
 volumeBindingMode: WaitForFirstConsumer
 parameters:
   numberOfReplicas: "1"
-  dataLocality: "strict-local"
+  dataLocality: "best-effort"
   fsType: "ext4"
