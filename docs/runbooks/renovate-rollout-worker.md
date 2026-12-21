@@ -2,8 +2,8 @@
 
 The pilot reports Renovate PR eligibility and checks a merged PR against the
 exact Flux revision and the expected Deployment images. It shares the existing
-major and manual review exclusions. Trivy and GitHub branch protection still
-own the merge decision. The pilot makes read-only GitHub and Kubernetes calls.
+major-version and rollout-regression exclusions. Trivy and GitHub branch protection still
+own the attestation. The pilot makes read-only GitHub and Kubernetes calls.
 
 The Trivy merge job waits for applicable pull-request workflows to finish
 successfully for the exact PR head. When GitHub Actions owns merges, it can
@@ -70,14 +70,50 @@ to a draft item per PR, including the reviewed revisions and merge commit.
 Project editors can edit draft items. The GitHub PR timeline and Actions history
 retain independent evidence of merges.
 
-The pilot can merge Renovate coverage npm updates, version-only updates to
+### What merges
+
+With `MAINTAINER_SCOPE=non-major` (set on the CronJob) the worker merges every Renovate
+update that is not a major version, one at a time. It needs the CI and image-gate
+attestation for the exact head and base, a clean merge state, and a cluster in which every
+Flux Kustomization and HelmRelease, Deployment, StatefulSet, DaemonSet, CloudNativePG
+cluster, Longhorn volume and node is healthy. After the merge the same must hold again, at
+the merged revision, for two minutes in a row.
+
+| Component | When | If the cluster does not recover |
+| --- | --- | --- |
+| Cilium | 01:00-02:40 UTC | reverted |
+| Longhorn, CloudNativePG, PostgreSQL images | 01:00-02:40 UTC, after that night's recovery points | held, not reverted |
+| Immich, Paperless, Keycloak | any time | held, not reverted: a newer version may have migrated data |
+| everything else | any time | reverted |
+| only `.github/` or `bootstrap/` files | any time | nothing runs in the cluster, so nothing is checked |
+
+While a `strict-local` Longhorn volume still exists, the data and network components wait:
+the one-off volume migration stops databases in the same window.
+
+A revert is a pull request restoring the exact parent tree, merged once its CI passes. A
+held update gets `rollout-regression`, and the unhealthy cluster blocks further merges until
+someone has looked. Waiting (for CI, the window or a healthy cluster) does not add
+`human-review`; that label means a person is needed. If a maintenance run stops a workload
+during verification, nothing is concluded and nothing reverted. A run cut off between merge
+and verdict is finished by the next one.
+
+The check sees crashes and workloads that are not ready. It does not see a function that is
+broken while its pods are ready, such as a login.
+
+To stop one update, add the `human-review` label to its PR. To go back to merging only the
+diffs with a check of their own, set `MAINTAINER_SCOPE` to `pilot`; the rules below then
+apply alone.
+
+### Checks of their own
+
+The worker can merge Renovate coverage npm updates, version-only updates to
 the OPA CLI used by the RBAC guardrail and matching version bumps in both
 Trivy CI installers, and same-major updates to the
 node-exporter Helm chart. It requires successful CI for the exact head
 and base, a clean GitHub merge state and a rebase onto that base. Coverage
 updates also require the image gate and npm audit when the lockfile changes.
 
-A `manual-review` label routes a PR to component-specific checks. For
+In pilot scope a `manual-review` label routes a PR to component-specific checks. For
 node-exporter, CI verifies that the PR changes only the chart version, then
 renders both versions with the repository values and pinned Kubernetes version.
 The two renders must produce the same DaemonSet, Service and ServiceAccount
@@ -123,9 +159,9 @@ and removes the label, CI and the attestation run on the new base, and a later
 scan can merge. A `rebase` label that is still present counts as the request in
 flight. Audit mode never adds it, and the audit trail records `rebase requested`.
 
-Other components stay open with the outstanding verification requirement
+In pilot scope other components stay open with the outstanding verification requirement
 recorded in the audit. Major updates and rollout-regression holds prevent
-merges. The image gate withholds approval when the proposed image has a
+merges in either scope. The image gate withholds approval when the proposed image has a
 higher maximum HIGH or CRITICAL CVSS than the base image. A `cvss-high`
 label records remaining findings for review. An approval expires whenever
 the branch or PR moves.

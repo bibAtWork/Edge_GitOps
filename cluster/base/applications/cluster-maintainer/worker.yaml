@@ -18,7 +18,9 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 0
-      activeDeadlineSeconds: 780
+      # A scan of a full queue takes a few minutes and a cluster-wide verification up to ten more.
+      # A run cut off between merge and verdict is finished by the next one.
+      activeDeadlineSeconds: 1500
       template:
         metadata:
           labels:
@@ -39,6 +41,10 @@ spec:
               env:
                 - name: MAINTAINER_MODE
                   value: merge
+                # "non-major": merge every update that is not a major version. "pilot" goes back to
+                # merging only the diffs with a check of their own.
+                - name: MAINTAINER_SCOPE
+                  value: non-major
                 - name: MAINTAINER_PROJECT
                   value: ""
                 - name: PROJECT_TOKEN

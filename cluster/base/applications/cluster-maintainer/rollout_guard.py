@@ -1,0 +1,245 @@
+"""When a Renovate update may merge, and whether the cluster survived it.
+
+The maintainer merges every update that is not a major version. Updates without a
+check of their own are judged by the cluster as a whole: it has to be healthy before
+the merge and healthy again after Flux applied it. Components that hold data or carry
+all traffic merge only in the night window, after that night's recovery points.
+
+The rules here are pure functions over API responses; `get` is the only way in.
+"""
+
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
+
+from node_exporter import FLUX
+
+
+# Minutes after midnight UTC. Recovery points start at 01:00; the last merge of a night
+# leaves room for its verification before promotion at 03:00.
+WINDOW = (60, 160)
+# Outside this stretch a rebase of a window-bound update would only spend CI on a result
+# that is stale by the time the window opens, and would block the one rebase slot.
+REBASE_WINDOW = (0, 150)
+POINT_MAX_AGE = timedelta(hours=4)
+
+# Data and network: these merge only in the window.
+WINDOW_PATHS = re.compile(
+    r"cluster/.*(/05-cilium/|/32-longhorn/|/33-cloudnative-pg/|postgres)")
+WINDOW_LINES = re.compile(r"cloudnative-pg/postgresql|cloudnative-vectorchord|plugin-barman-cloud")
+
+# A revert cannot take these back: the newer version has already rewritten data or cannot
+# be downgraded. A failed rollout is held for a person instead.
+NO_REVERT_PATHS = re.compile(
+    r"cluster/.*(/32-longhorn/|/33-cloudnative-pg/|/16-immich/|/17-paperless-ngx/|/26-keycloak/|postgres)")
+
+# Files that never reach the cluster: CI and the operator's workstation.
+OUTSIDE_CLUSTER = (".github/", "bootstrap/")
+
+MIGRATION_MARK = "homelab.local/locality-migration"
+VOLUMES = "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes"
+HIBERNATION = "cnpg.io/hibernation"
+
+
+class ClusterUpdate(NamedTuple):
+    window: bool
+    revertible: bool
+
+
+def describe(files):
+    """What kind of update a PR's changed files are, or None when nothing reaches the cluster."""
+    paths = [entry["filename"] for entry in files]
+    if all(path.startswith(OUTSIDE_CLUSTER) for path in paths):
+        return None
+    changed = [line for entry in files for line in (entry.get("patch") or "").splitlines()
+               if line.startswith(("+", "-"))]
+    data_image = any(WINDOW_LINES.search(line) for line in changed)
+    # A diff GitHub omits for size cannot be classified, so it gets the careful treatment.
+    unreadable = any(not entry.get("patch") for entry in files)
+    window = data_image or unreadable or any(WINDOW_PATHS.match(path) for path in paths)
+    revertible = not (data_image or unreadable or any(NO_REVERT_PATHS.match(path) for path in paths))
+    return ClusterUpdate(window, revertible)
+
+
+def minute_of_day(now):
+    now = now.astimezone(timezone.utc)
+    return now.hour * 60 + now.minute
+
+
+def in_window(now):
+    return WINDOW[0] <= minute_of_day(now) < WINDOW[1]
+
+
+def may_rebase(now):
+    return REBASE_WINDOW[0] <= minute_of_day(now) < REBASE_WINDOW[1]
+
+
+def condition_true(resource, kind="Ready"):
+    return any(c.get("type") == kind and c.get("status") == "True"
+               for c in resource.get("status", {}).get("conditions", []))
+
+
+def reconciled(resource):
+    if resource.get("spec", {}).get("suspend"):
+        return True
+    return (resource.get("status", {}).get("observedGeneration") == resource["metadata"]["generation"]
+            and condition_true(resource))
+
+
+def deployment_ok(item):
+    wanted, status = item["spec"].get("replicas", 0), item.get("status", {})
+    if wanted == 0:
+        return True
+    return (status.get("observedGeneration") == item["metadata"]["generation"]
+            and all(status.get(field, 0) == wanted
+                    for field in ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas")))
+
+
+def statefulset_ok(item):
+    wanted, status = item["spec"].get("replicas", 0), item.get("status", {})
+    if wanted == 0:
+        return True
+    if status.get("observedGeneration") != item["metadata"]["generation"] or status.get("readyReplicas", 0) != wanted:
+        return False
+    # OnDelete keeps old pods until someone deletes them; that is the manifest's choice.
+    return (item["spec"].get("updateStrategy", {}).get("type") == "OnDelete"
+            or status.get("currentRevision") == status.get("updateRevision"))
+
+
+def daemonset_ok(item):
+    status = item.get("status", {})
+    wanted = status.get("desiredNumberScheduled", 0)
+    if status.get("observedGeneration") != item["metadata"]["generation"] or status.get("numberReady", 0) != wanted:
+        return False
+    return (item["spec"].get("updateStrategy", {}).get("type") == "OnDelete"
+            or status.get("updatedNumberScheduled", 0) == wanted)
+
+
+def hibernated(cluster):
+    return cluster["metadata"].get("annotations", {}).get(HIBERNATION) == "on"
+
+
+def cluster_ok(cluster):
+    status = cluster.get("status", {})
+    return hibernated(cluster) or (status.get("phase") == "Cluster in healthy state"
+                                   and status.get("readyInstances") == cluster["spec"].get("instances"))
+
+
+def volume_ok(volume):
+    status = volume.get("status", {})
+    return status.get("state") == "detached" or status.get("robustness") == "healthy"
+
+
+HEALTH = (
+    ("kustomization", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", reconciled),
+    ("helmrelease", "/apis/helm.toolkit.fluxcd.io/v2/helmreleases", reconciled),
+    ("deployment", "/apis/apps/v1/deployments", deployment_ok),
+    ("statefulset", "/apis/apps/v1/statefulsets", statefulset_ok),
+    ("daemonset", "/apis/apps/v1/daemonsets", daemonset_ok),
+    ("database", "/apis/postgresql.cnpg.io/v1/clusters", cluster_ok),
+    ("volume", VOLUMES, volume_ok),
+    ("node", "/api/v1/nodes", condition_true),
+)
+
+
+def health(get):
+    """(unhealthy objects, whether someone has stopped a workload on purpose)."""
+    unhealthy, maintenance = [], False
+    for kind, path, ok in HEALTH:
+        for item in get(path)["items"]:
+            meta = item["metadata"]
+            annotations = meta.get("annotations", {})
+            if MIGRATION_MARK in annotations or (kind == "database" and hibernated(item)):
+                maintenance = True
+            if not ok(item):
+                unhealthy.append(f"{kind} {meta.get('namespace', '-')}/{meta['name']}")
+    return unhealthy, maintenance
+
+
+def applications(policy):
+    return [line.split()[0] for line in policy["data"]["applications"].splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def parse_time(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def stale_recovery_points(get, now):
+    """Applications without a validated recovery point from this night.
+
+    A recovery-point Workflow succeeds only when its restore test passed.
+    """
+    policy = get("/api/v1/namespaces/backup-system/configmaps/recovery-policy")
+    fresh = set()
+    for workflow in get("/apis/argoproj.io/v1alpha1/namespaces/backup-system/workflows")["items"]:
+        status, spec = workflow.get("status", {}), workflow.get("spec", {})
+        if (spec.get("workflowTemplateRef", {}).get("name") != "recovery-point"
+                or status.get("phase") != "Succeeded" or not status.get("finishedAt")
+                or now - parse_time(status["finishedAt"]) > POINT_MAX_AGE):
+            continue
+        fresh.update(p.get("value") for p in spec.get("arguments", {}).get("parameters", [])
+                     if p.get("name") == "application")
+    wanted = applications(policy)
+    # An empty policy must not read as "everything is covered".
+    return [name for name in wanted if name not in fresh] if wanted else ["(recovery-policy lists no application)"]
+
+
+def blockers(update, get, now):
+    """Why this update must not merge right now; empty when it may."""
+    unhealthy, maintenance = health(get)
+    if maintenance:
+        return "a maintenance run has stopped a workload"
+    if unhealthy:
+        return f"the cluster is not healthy: {', '.join(unhealthy[:5])}"
+    if update.window:
+        if not in_window(now):
+            return "outside the maintenance window"
+        # The one-off move of the strict-local volumes stops databases in this same window.
+        if any(volume.get("spec", {}).get("dataLocality") == "strict-local" for volume in get(VOLUMES)["items"]):
+            return "the strict-local volume migration has not finished"
+        if stale := stale_recovery_points(get, now):
+            return f"no fresh recovery point for {', '.join(stale)}"
+    return ""
+
+
+def applied(revision, get):
+    for name in ("flux-system", "operators-ready", "config"):
+        item = get(f"{FLUX}/{name}")
+        if not reconciled(item) or item.get("status", {}).get("lastAppliedRevision") != f"ops/talos_linux@sha1:{revision}":
+            return False
+    return True
+
+
+# A rollout restarts pods one after another, so one healthy reading proves little: the cluster
+# has to stay healthy for this many readings in a row, POLL seconds apart.
+SETTLE = 6
+POLL = 20
+TIMEOUT = 600
+
+
+def verify(revision, get, timeout=TIMEOUT, sleep=None, clock=None):
+    """(verdict, unhealthy). True: applied and healthy. False: not by the deadline.
+
+    None: a maintenance run stopped a workload meanwhile, so nothing can be concluded and
+    nothing may be reverted; a later run judges it again.
+    """
+    sleep, clock = sleep or time.sleep, clock or time.monotonic
+    deadline, streak, unhealthy = clock() + timeout, 0, []
+    while True:
+        try:
+            unhealthy, maintenance = health(get)
+            settled = applied(revision, get) and not unhealthy
+        except OSError as exc:
+            # The update may be what broke the API server's reachability; keep reading
+            # until the deadline instead of giving up without a verdict.
+            unhealthy, maintenance, settled = [f"API unreachable: {exc}"], False, False
+        if maintenance:
+            return None, unhealthy
+        streak = streak + 1 if settled else 0
+        if streak >= SETTLE:
+            return True, []
+        if clock() >= deadline:
+            return False, unhealthy or ["Flux has not applied the revision"]
+        sleep(POLL)
