@@ -151,13 +151,15 @@ cannot create or delete anything. The provisioner's helper image
 (`config/helperPod.yaml`) is not part of the profile and stays with a human,
 and so does any change to the canary.
 
-Each merge moves the target branch, which leaves every other candidate behind
-with an attestation bound to the old base. In merge mode the worker adds
-Renovate's `rebase` label to one such candidate at a time: only a non-draft PR
-that is `behind` and has a diff the worker could ever merge. Renovate rebases
-and removes the label, CI and the attestation run on the new base, and a later
-scan can merge. A `rebase` label that is still present counts as the request in
-flight. Audit mode never adds it, and the audit trail records `rebase requested`.
+Each merge moves the target branch, which leaves every other candidate behind with an
+attestation bound to the old base. Renovate rebases only on a conflict
+(`rebaseWhen: conflicted` in `renovate.json`; the worker depends on it), because rebasing
+every open PR after every merge restarts all of their CI and the queue never drains. The
+worker asks instead, by adding Renovate's `rebase` label to one stale PR at a time: after a
+merge, or at the end of a scan that merged nothing. It takes the one whose head commit is
+oldest, so every update gets its turn. It does not ask while a request is pending or while a
+rebased PR's checks are still running (for up to two hours). Audit mode never adds the
+label, and the audit trail records `rebase requested`.
 
 In pilot scope other components stay open with the outstanding verification requirement
 recorded in the audit. Major updates and rollout-regression holds prevent

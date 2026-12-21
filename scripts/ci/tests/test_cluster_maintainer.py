@@ -576,6 +576,13 @@ class RebaseRequestTest(unittest.TestCase):
         request_rebase.assert_called_once_with(github, [other], HEAD, audit)
 
 
+class RenovateRebaseSettingTest(unittest.TestCase):
+    def test_renovate_leaves_rebasing_to_the_worker(self):
+        # With any other setting every merge rebases every open PR and their CI never drains.
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        self.assertEqual(config.get("rebaseWhen"), "conflicted")
+
+
 class RetryTest(unittest.TestCase):
     NOW = datetime(2026, 12, 1, 17, tzinfo=timezone.utc)
     PATH = ".github/workflows/gitops-lint.yml"
