@@ -11,6 +11,7 @@
   "labels": ["renovate"],
   "prHourlyLimit": 25,
   "prConcurrentLimit": 100,
+  "rebaseWhen": "conflicted",
   "minimumReleaseAge": "48 hours",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "vulnerabilityAlerts": {
