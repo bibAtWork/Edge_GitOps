@@ -218,3 +218,92 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: renovate-maintainer-volume-reader
+---
+# The cluster-wide health reading before and after a merge (rollout_guard.HEALTH). Get and list
+# only, and no Secrets or ConfigMaps.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: renovate-maintainer-health-reader
+rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [list]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [list]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: renovate-maintainer-health-reader
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: renovate-maintainer-health-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-health-reader
+  namespace: longhorn-system
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [volumes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-health-reader
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-health-reader
+---
+# The proof that this night's recovery points exist, before data or network components merge.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-recovery-reader
+  namespace: backup-system
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [recovery-policy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-recovery-reader
+  namespace: backup-system
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-recovery-reader
