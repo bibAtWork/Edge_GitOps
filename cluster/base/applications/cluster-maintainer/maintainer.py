@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -430,14 +430,6 @@ def classify(github, pr, base):
 
 
 REBASE_LABEL = "rebase"  # Renovate's own rebase request: it rebases and removes the label
-# Outcomes that only wait for CI or an attestation bound to the current target branch head.
-REFRESHABLE = {
-    "awaiting current CI and security approval",
-    "awaiting current CI and workload security attestation",
-    "awaiting current workload preflight",
-    "awaiting rebase onto the verified branch",
-    "review pending (equivalent chart render and current CI)",
-}
 
 
 def merge_candidate_diff(files):
@@ -453,11 +445,47 @@ def merge_candidate_diff(files):
     )
 
 
-def wants_rebase(pr, files):
-    """Another merge moved the target branch: attestations and strict checks need a fresh run on top of it."""
-    return (pr["mergeable_state"] == "behind" and not pr["draft"]
-            and REBASE_LABEL not in {label["name"] for label in pr["labels"]}
-            and merge_candidate_diff(files))
+# A rebased update whose checks are still running is about to merge. Rebasing another one now would
+# only make that second one stale again. Checks older than this are stuck, not running.
+IN_FLIGHT = timedelta(hours=2)
+
+
+def head_time(github, pr):
+    return datetime.strptime(commit(github, pr["head"]["sha"])["committer"]["date"],
+                             "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def behind_base(github, pr, base):
+    return github.request(f"{SOURCE}/compare/{base}...{pr['head']['sha']}")["behind_by"] > 0
+
+
+def checks_running(github, head):
+    runs = github.pages(f"{SOURCE}/commits/{head}/check-runs", "check_runs")
+    return any(run["status"] != "completed" for run in runs)
+
+
+def request_rebase(github, candidates, base, audit):
+    """Ask Renovate to rebase one stale update: the one that has waited longest since its last rebase.
+
+    Renovate only rebases on conflicts or on this label. Going by the age of the head commit takes
+    every update in turn, so one that can never merge cannot keep the others from being rebased.
+    """
+    if any(REBASE_LABEL in {label["name"] for label in pr["labels"]} for pr in candidates):
+        return
+    waiting = sorted(((head_time(github, pr), pr["number"], pr) for pr in candidates
+                      if trusted_origin(pr) and not pr["draft"] and not policy_hold(pr)),
+                     key=lambda item: item[:2])
+    for pushed, _, pr in reversed(waiting):
+        if behind_base(github, pr, base):
+            break
+        if utcnow() - pushed < IN_FLIGHT and checks_running(github, pr["head"]["sha"]):
+            return
+    for _, number, pr in waiting:
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        if merge_candidate_diff(files) and behind_base(github, pr, base):
+            github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
+            audit.record(number, pr["head"]["sha"], base, "rebase requested")
+            return
 
 
 def branch_head(github):
@@ -858,9 +886,6 @@ def reconcile(github, audit, mode, feedback=None):
     candidates = list(github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"))
     if mode == "merge" and feedback and reconcile_recovery(github, candidates, base, audit):
         return
-    # One rebase at a time: each merge moves the base and invalidates every other attestation,
-    # so rebasing everything at once would only burn CI. A pending request counts as the one.
-    rebase_pending = any(REBASE_LABEL in {label["name"] for label in item["labels"]} for item in candidates)
     cluster_reading = functools.lru_cache(maxsize=None)(lambda path: node_exporter.kube_get(path))
     for candidate in candidates:
         if not trusted_origin(candidate):
@@ -894,12 +919,6 @@ def reconcile(github, audit, mode, feedback=None):
         if outcome:
             decisions[outcome] = decisions.get(outcome, 0) + 1
             audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
-        if mode == "merge" and outcome in REFRESHABLE and not rebase_pending:
-            fresh = github.request(f"{pull}/{number}")
-            if trusted_origin(fresh) and wants_rebase(fresh, list(github.pages(f"{SOURCE}/pulls/{number}/files"))):
-                github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
-                audit.record(number, head, base, "rebase requested")
-                rebase_pending = True
         if outcome != "eligible" or mode != "merge":
             continue
         current = github.request(f"{pull}/{number}")
@@ -959,11 +978,16 @@ def reconcile(github, audit, mode, feedback=None):
             continue
         if not merged.get("merged"):
             raise APIError("GitHub did not accept the merge")
+        others = [item for item in candidates if item["number"] != number]
         if cluster:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
-            if settle(github, current, cluster, merged["sha"], base, audit) is False:
+            verdict = settle(github, current, cluster, merged["sha"], base, audit)
+            if verdict is False:
                 raise APIError("The cluster did not stay healthy after the merge")
-        elif version:
+            if verdict:
+                request_rebase(github, others, merged["sha"], audit)
+            return
+        if version:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
             verified = (approved_rollout.verify_rollout(version, merged["sha"]) if workload
                         else node_exporter.verify_rollout(merged["sha"], chart.after, images,
@@ -981,7 +1005,11 @@ def reconcile(github, audit, mode, feedback=None):
             audit.record(number, head, base, "rollout verified", merged["sha"])
         else:
             audit.record(number, head, base, "merged (CI-only pilot)", merged["sha"])
+        request_rebase(github, others, merged["sha"], audit)
         return
+
+    if mode == "merge":
+        request_rebase(github, candidates, base, audit)
 
     for number in audit.entries.keys() - seen:
         draft = audit.entries[number]

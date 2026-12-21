@@ -93,11 +93,10 @@ class ClassifyTest(NonMajor):
             self.assertIn("no verified workload rollout", self.classify(CERT)[0])
 
     def test_a_rebase_for_a_data_component_is_only_asked_before_its_window(self):
-        behind = renovate_pr() | {"mergeable_state": "behind"}
-        self.assertTrue(worker.wants_rebase(behind, CERT))
-        self.assertFalse(worker.wants_rebase(behind, LONGHORN))
+        self.assertTrue(worker.merge_candidate_diff(CERT))
+        self.assertFalse(worker.merge_candidate_diff(LONGHORN))
         self.now.return_value = NIGHT
-        self.assertTrue(worker.wants_rebase(behind, LONGHORN))
+        self.assertTrue(worker.merge_candidate_diff(LONGHORN))
 
 
 class MergeTest(NonMajor):
@@ -110,6 +109,7 @@ class MergeTest(NonMajor):
         self.verify = self.patched(GUARD, "verify", return_value=(True, []))
         self.comment = self.patched(worker, "owner_comment", return_value=False)
         self.revert = self.patched(worker, "hold_and_revert")
+        self.rebase = self.patched(worker, "request_rebase")
         self.github, self.audit = Mock(), Mock()
         self.audit.entries = {}
         self.github.pages.return_value = [renovate_pr()]
