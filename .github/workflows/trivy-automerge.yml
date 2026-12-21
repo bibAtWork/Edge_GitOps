@@ -219,20 +219,7 @@ jobs:
         env:
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
         run: |
-          version_file=cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env
-          if ! git diff --quiet "$SCANNED_BASE" HEAD -- "$version_file"; then
-            # Renovate adds labels through separate events. Check the versions
-            # directly so a new Talos/Kubernetes minor cannot slip through
-            # before its manual-review label arrives.
-            for key in TALOS_VERSION KUBERNETES_VERSION; do
-              previous=$(git show "$SCANNED_BASE:$version_file" | sed -n "s/^${key}=//p")
-              proposed=$(sed -n "s/^${key}=//p" "$version_file")
-              if [[ -z "$previous" || -z "$proposed" || "${previous%.*}" != "${proposed%.*}" ]]; then
-                echo "$key changes version line or is missing; manual review required"
-                exit 1
-              fi
-            done
-          fi
+          python3 scripts/ci/check_upgrade_major.py --base "$SCANNED_BASE"
 
   merge:
     name: Verify Renovate update for merge
@@ -263,8 +250,11 @@ jobs:
           if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
           python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
             --wait 600 "${retry[@]}"
+      # This worker checks no health after merging, so critical components stay with the cluster's.
       - name: Merge with the existing GitHub Actions worker
-        if: vars.RENOVATE_MERGE_OWNER != 'cluster'
+        if: >-
+          vars.RENOVATE_MERGE_OWNER != 'cluster' &&
+          !contains(github.event.pull_request.labels.*.name, 'manual-review')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

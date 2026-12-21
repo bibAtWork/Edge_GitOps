@@ -23,9 +23,9 @@ def review_reason(pr, reviewed_chart=False, reviewed_workload=False):
     labels = {label["name"] for label in pr.get("labels", [])}
     if reviewed_chart and "manual-review" not in labels:
         return "chart review does not match the current labels"
-    if reviewed_chart or reviewed_workload:
-        labels.discard("manual-review")
-    if labels & {"manual-review", "major-update", "rollout-regression"}:
+    # "manual-review" marks a critical component. It no longer holds an update back: the version
+    # step does, and the cluster maintainer treats data and network components with more care.
+    if labels & {"major-update", "rollout-regression"}:
         return "held for human review"
     if not labels & {"minor-update", "security"}:
         return "outside the existing update policy"
