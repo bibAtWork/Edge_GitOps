@@ -74,7 +74,7 @@ spec:
         barmanObjectName: recovery
 
   # longhorn-db, as for the StatefulSet: Retain, so a stray PVC delete cannot
-  # destroy PGDATA, and strict-local, so a commit takes no network hop.
+  # destroy PGDATA, and best-effort locality, so a commit takes no network hop.
   storage:
     size: 10Gi
     storageClass: longhorn-db
