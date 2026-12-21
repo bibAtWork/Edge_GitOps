@@ -35,6 +35,7 @@
     "35-node-exporter": {},
     "36-talos-cve-watch": {},
     "37-backup-system": {},
+    "38-function-checks": {},
     "canary": {},
     "cao-sre": {},
     "cluster-maintainer": {},

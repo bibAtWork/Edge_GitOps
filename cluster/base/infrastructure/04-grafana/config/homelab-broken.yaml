@@ -78,12 +78,13 @@ spec:
               and on (namespace, job_name) (time() - kube_job_created < 3600),
               "target", "$1", "job_name", "(.*)"))
 
-        # A declared function check that fails (VMProbe, see homelab-probes.yaml).
+        # A declared function check that fails (38-function-checks).
         - record: homelab:broken
           labels:
             signal: function
           expr: >-
-            group by (namespace, target) (label_replace(
+            group by (namespace, target) (label_replace(label_replace(
               (max_over_time(probe_success{homelab_check="true"}[5m]) == 0)
               and on (instance) (probe_success{homelab_check="true"} offset 5m == 0),
-              "target", "$1", "app", "(.*)"))
+              "target", "$1", "app", "(.*)"),
+              "namespace", "$1", "target_namespace", "(.*)"))
