@@ -911,8 +911,10 @@ def main():
     except APIError as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
         return 1
-    except OSError:
-        print("Cluster maintainer could not verify the live rollout.", file=sys.stderr)
+    except OSError as exc:
+        # The type and reason are what tell a network blip from a missing permission.
+        print(f"Cluster maintainer could not reach GitHub or the cluster: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
         return 1
     except (KeyError, ValueError, TypeError, IndexError):
         print("Cluster maintainer failed to verify or record GitHub state.", file=sys.stderr)
