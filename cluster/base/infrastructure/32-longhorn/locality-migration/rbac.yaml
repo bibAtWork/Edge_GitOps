@@ -1,0 +1,197 @@
+# What the migration may do, and no more. Every rule names the object it concerns
+# where Kubernetes allows it, so a mistake in the script cannot reach another workload.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: longhorn-locality-migration
+  namespace: longhorn-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: longhorn-system
+rules:
+  # Converting a volume is a patch of its spec.dataLocality; Longhorn's webhook refuses it
+  # unless the volume is detached.
+  - apiGroups: [longhorn.io]
+    resources: [volumes]
+    verbs: [get, list, patch]
+  - apiGroups: [longhorn.io]
+    resources: [settings]
+    resourceNames: [default-engine-image]
+    verbs: [get]
+  - apiGroups: [longhorn.io]
+    resources: [nodes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+# The recovery proof reads the recovery-point and promote Workflows, as the weekly upgrade gate does.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: backup-system
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: backup-system
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+# Stopping a database is CloudNativePG's hibernation: an annotation on the Cluster. The pods
+# stop with a clean shutdown and every PVC stays.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: real-estate-screener
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [screener-pg]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: real-estate-screener
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: lakehouse
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [lakehouse-pg]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: lakehouse
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: immich
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [immich-pg]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: immich
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: keycloak
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames: [keycloak-pg]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: keycloak
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
+---
+# Paperless runs as a Deployment on its volume, so it is scaled to zero and back instead.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: longhorn-locality-migration
+  namespace: paperless
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [paperless-ngx]
+    verbs: [get, patch]
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [paperless-ngx]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: longhorn-locality-migration
+  namespace: paperless
+subjects:
+  - kind: ServiceAccount
+    name: longhorn-locality-migration
+    namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: longhorn-locality-migration
