@@ -4,4 +4,5 @@ resources:
   - alert-webhook-egress.yaml
   - httproute.yaml
   - falco-dashboard-metric-alias.yaml
+  - homelab-broken.yaml
   - telegram-secret.yaml

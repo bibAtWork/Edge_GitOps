@@ -8,10 +8,14 @@ all traffic merge only in the night window, after that night's recovery points.
 The rules here are pure functions over API responses; `get` is the only way in.
 """
 
+import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import quote
+from urllib.request import urlopen
 
 from node_exporter import FLUX
 
@@ -24,18 +28,18 @@ WINDOW = (60, 160)
 REBASE_WINDOW = (0, 150)
 POINT_MAX_AGE = timedelta(hours=4)
 
-# Data and network: these merge only in the window.
-WINDOW_PATHS = re.compile(
-    r"cluster/.*(/05-cilium/|/32-longhorn/|/33-cloudnative-pg/|postgres)")
+# What each component needs is declared in apps.json, not here: whether it merges only in the
+# window, and whether a revert can take it back. A new component is one line there.
+CATALOG = json.loads(Path(__file__).with_name("apps.json").read_text(encoding="utf-8"))
+# A database image is written in places the catalog cannot name by path (restore drills).
 WINDOW_LINES = re.compile(r"cloudnative-pg/postgresql|cloudnative-vectorchord|plugin-barman-cloud")
 
-# A revert cannot take these back: the newer version has already rewritten data or cannot
-# be downgraded. A failed rollout is held for a person instead.
-NO_REVERT_PATHS = re.compile(
-    r"cluster/.*(/32-longhorn/|/33-cloudnative-pg/|/16-immich/|/17-paperless-ngx/|/26-keycloak/|postgres)")
+# The one definition of a broken workload (the homelab-broken VMRule). The trailing dot keeps the
+# resolver from trying search domains, which the DNS policy refuses.
+METRICS = "http://vmsingle-vmstack-victoria-metrics-k8s-stack.monitoring.svc.cluster.local.:8428"
 
-# Files that never reach the cluster: CI and the operator's workstation.
-OUTSIDE_CLUSTER = (".github/", "bootstrap/")
+# Files that never reach the cluster: CI, documentation and the operator's workstation.
+OUTSIDE_CLUSTER = (".github/", "bootstrap/", "docs/")
 
 MIGRATION_MARK = "homelab.local/locality-migration"
 VOLUMES = "/apis/longhorn.io/v1beta2/namespaces/longhorn-system/volumes"
@@ -45,6 +49,15 @@ HIBERNATION = "cnpg.io/hibernation"
 class ClusterUpdate(NamedTuple):
     window: bool
     revertible: bool
+
+
+def settings(path):
+    """The catalog's rules for one file; the stricter value wins where several entries match."""
+    matched = [CATALOG["components"][part] for part in path.split("/")[:-1] if part in CATALOG["components"]]
+    matched += [rule for rule in CATALOG["files"] if rule["contains"] in path]
+    night = any(rule.get("window") == "night" for rule in matched)
+    hold = any(rule.get("revert") == "hold" for rule in matched)
+    return {"window": night, "hold": hold}
 
 
 def describe(files):
@@ -57,8 +70,9 @@ def describe(files):
     data_image = any(WINDOW_LINES.search(line) for line in changed)
     # A diff GitHub omits for size cannot be classified, so it gets the careful treatment.
     unreadable = any(not entry.get("patch") for entry in files)
-    window = data_image or unreadable or any(WINDOW_PATHS.match(path) for path in paths)
-    revertible = not (data_image or unreadable or any(NO_REVERT_PATHS.match(path) for path in paths))
+    rules = [settings(path) for path in paths if path.startswith("cluster/")]
+    window = data_image or unreadable or any(rule["window"] for rule in rules)
+    revertible = not (data_image or unreadable or any(rule["hold"] for rule in rules))
     return ClusterUpdate(window, revertible)
 
 
@@ -157,6 +171,23 @@ def health(get):
     return unhealthy, maintenance
 
 
+def metrics_query(expression):
+    with urlopen(f"{METRICS}/api/v1/query?query={quote(expression)}", timeout=10) as response:
+        return json.load(response)["data"]["result"]
+
+
+def broken(query=None):
+    """What the sensors call broken right now, or None when that cannot be known."""
+    query = query or metrics_query
+    try:
+        if not query("homelab:sensors_up"):
+            return None
+        return {f"{m.get('namespace', '-')}/{m.get('target', '-')} {m.get('signal', '-')}"
+                for m in (series["metric"] for series in query("homelab:broken"))}
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def applications(policy):
     return [line.split()[0] for line in policy["data"]["applications"].splitlines()
             if line.strip() and not line.lstrip().startswith("#")]
@@ -219,7 +250,7 @@ POLL = 20
 TIMEOUT = 600
 
 
-def verify(revision, get, timeout=TIMEOUT, sleep=None, clock=None):
+def verify(revision, get, timeout=TIMEOUT, sleep=None, clock=None, extra=None):
     """(verdict, unhealthy). True: applied and healthy. False: not by the deadline.
 
     None: a maintenance run stopped a workload meanwhile, so nothing can be concluded and
@@ -230,6 +261,7 @@ def verify(revision, get, timeout=TIMEOUT, sleep=None, clock=None):
     while True:
         try:
             unhealthy, maintenance = health(get)
+            unhealthy = unhealthy + (extra() if extra else [])
             settled = applied(revision, get) and not unhealthy
         except OSError as exc:
             # The update may be what broke the API server's reachability; keep reading

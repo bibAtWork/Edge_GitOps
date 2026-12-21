@@ -52,6 +52,10 @@ WORKLOAD_REVERT_MERGE = True
 # exists (rollout_guard). The CronJob sets MAINTAINER_SCOPE; setting it back to "pilot" there is
 # the one-line way out.
 SCOPE = "pilot"
+# The broken-workload series around a merge. "report": log what it would have blocked and change
+# nothing. "enforce": nothing merges while something is broken, and a rollout that breaks something
+# new fails. "off": not read. Set by MAINTAINER_SIGNALS.
+SIGNALS = "off"
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
@@ -534,10 +538,24 @@ def recoverable(files):
     return update if update and update.revertible else None
 
 
-def settle(github, pr, update, merged, baseline, audit):
+def new_breakage(before):
+    """What is broken now and was not before the merge; "sensors" when that cannot be known."""
+    now = rollout_guard.broken()
+    if now is None or before is None:
+        return ["sensors unreadable"]
+    return sorted(now - before)
+
+
+def settle(github, pr, update, merged, baseline, audit, before=None):
     """Judge a merge by the cluster's health: True verified, None inconclusive, False regressed."""
     number, head = pr["number"], pr["head"]["sha"]
-    verdict, unhealthy = rollout_guard.verify(merged, node_exporter.kube_get)
+    extra = (lambda: new_breakage(before)) if SIGNALS == "enforce" and before is not None else None
+    verdict, unhealthy = rollout_guard.verify(merged, node_exporter.kube_get, extra=extra)
+    if SIGNALS != "off":
+        found = new_breakage(before)
+        audit.record(number, head, merged,
+                     f"signals ({SIGNALS}): " + (f"new after merge: {', '.join(found[:5])}" if found
+                                                 else "nothing new after merge"), merged)
     if verdict:
         owner_comment(github, number, healthy_marker(merged), create=True)
         audit.record(number, head, merged, "rollout verified", merged)
@@ -937,9 +955,17 @@ def reconcile(github, audit, mode, feedback=None):
         workload = isinstance(version, WorkloadUpdate)
         cluster = version if isinstance(version, rollout_guard.ClusterUpdate) else None
         images, hold = None, ""
+        before = None
         if cluster:
             if blocker := rollout_guard.blockers(cluster, cluster_reading, utcnow()):
                 hold = f"waiting: {blocker}"
+            elif SIGNALS != "off":
+                before = rollout_guard.broken()
+                found = ["sensors unreadable"] if before is None else sorted(before)
+                if found and SIGNALS == "enforce":
+                    hold = f"waiting: broken workloads: {', '.join(found[:5])}"
+                elif found:
+                    audit.record(number, head, base, f"signals (report): would have blocked: {', '.join(found[:5])}")
         else:
             images = (approved_rollout.snapshot(version, base) if workload
                       else node_exporter.snapshot(base, chart.before, chart.profile) if chart
@@ -981,7 +1007,7 @@ def reconcile(github, audit, mode, feedback=None):
         others = [item for item in candidates if item["number"] != number]
         if cluster:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
-            verdict = settle(github, current, cluster, merged["sha"], base, audit)
+            verdict = settle(github, current, cluster, merged["sha"], base, audit, before)
             if verdict is False:
                 raise APIError("The cluster did not stay healthy after the merge")
             if verdict:
@@ -1036,10 +1062,13 @@ def main():
     mode = os.environ.get("MAINTAINER_MODE", "audit")
     repository_token = os.environ.get("REPOSITORY_TOKEN")
     project = os.environ.get("MAINTAINER_PROJECT")
-    global SCOPE
+    global SCOPE, SIGNALS
     try:
         SCOPE = os.environ.get("MAINTAINER_SCOPE", "pilot")
         if SCOPE not in {"pilot", "non-major"}:
+            raise ValueError
+        SIGNALS = os.environ.get("MAINTAINER_SIGNALS", "off")
+        if SIGNALS not in {"off", "report", "enforce"}:
             raise ValueError
         if mode not in {"audit", "review", "merge"} or (mode != "audit" and not repository_token):
             raise ValueError

@@ -71,6 +71,9 @@ spec:
     - kind: ConfigMap
       name: grafana-alert-rules
       valuesKey: rules-listing-notifications.yaml
+    - kind: ConfigMap
+      name: grafana-alert-rules
+      valuesKey: rules-workload-health.yaml
   values:
     service:
       appProtocol: kubernetes.io/http

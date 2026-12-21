@@ -134,7 +134,7 @@ class MergeTest(NonMajor):
         self.assertEqual(len(self.merges()), 1)
         markers = [c.args[2] for c in self.comment.call_args_list]
         self.assertEqual(markers, [worker.rollout_marker(HEAD, BASE), worker.healthy_marker(MERGED)])
-        self.verify.assert_called_once_with(MERGED, worker.node_exporter.kube_get)
+        self.verify.assert_called_once_with(MERGED, worker.node_exporter.kube_get, extra=None)
         self.assertEqual(self.decisions()[-1], "rollout verified")
         self.revert.assert_not_called()
 

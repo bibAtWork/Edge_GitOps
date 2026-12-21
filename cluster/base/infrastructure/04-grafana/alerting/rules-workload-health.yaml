@@ -1,0 +1,118 @@
+alerting:
+  rules-workload-health.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: Workload Health
+        folder: Infrastructure
+        interval: 1m
+        rules:
+          # One rule for every workload and every kind of failure. What counts as broken is
+          # defined once, in the homelab-broken VMRule. Failed Jobs are left to RecentFailedJobs
+          # so they are not reported twice.
+          - uid: workload-broken
+            title: WorkloadBroken
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'homelab:broken{signal!="job-failed"}'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: >-
+                {{ "{{" }} $labels.namespace }}/{{ "{{" }} $labels.target }} is {{ "{{" }} $labels.signal }}
+              description: >-
+                Inspect the pod or check named above. The signal is defined in the homelab-broken
+                VMRule.
+            labels:
+              severity: warning
+              investigate: "true"
+            notification_settings:
+              receiver: Telegram
+              group_by: [alertname, namespace, signal]
+              group_wait: 1m
+              group_interval: 10m
+              repeat_interval: 12h
+            isPaused: false
+          - uid: workload-sensors-silent
+            title: WorkloadSensorsSilent
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'absent(homelab:sensors_up)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: The workload failure sensors are not being evaluated
+              description: >-
+                homelab:sensors_up is missing, so an empty homelab:broken means nothing. Check
+                vmalert and the homelab-broken VMRule.
+            labels:
+              severity: warning
+            notification_settings:
+              receiver: Telegram
+              group_by: [alertname]
+              group_wait: 1m
+              group_interval: 10m
+              repeat_interval: 12h
+            isPaused: false
