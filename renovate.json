@@ -66,12 +66,12 @@
     },
     {
       "customType": "regex",
-      "description": "Longhorn image pins under values.image.longhorn and values.image.csi. The built-in helm-values/Flux heuristic only recognizes repository/tag blocks whose parent key ends in image, so manager, engine and the CSI sidecars are not extracted. This scoped fallback retains update coverage and the existing Longhorn group.",
+      "description": "Longhorn image pins under values.image.longhorn and values.image.csi. The built-in helm-values/Flux heuristic only recognizes repository/tag blocks whose parent key ends in image, so manager, engine and the CSI sidecars are not extracted. This scoped fallback retains update coverage and the existing Longhorn group. It reads only plain release tags: since chart 1.13.1 the six CSI sidecars are dated rebuilds (for example v4.13.1-20261210) that Renovate cannot choose, so they follow the chart version and are listed as derived pins in .github/renovate-coverage/exceptions.json.",
       "managerFilePatterns": [
         "/^cluster/base/infrastructure/32-longhorn/helmrelease\\.yaml$/"
       ],
       "matchStrings": [
-        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+)"
+        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+)[ \\t]*(?:#[^\\n]*)?\\r?\\n"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
