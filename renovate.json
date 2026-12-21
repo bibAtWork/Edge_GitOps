@@ -71,7 +71,7 @@
         "/^cluster/base/infrastructure/32-longhorn/helmrelease\\.yaml$/"
       ],
       "matchStrings": [
-        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+)(?![\\w.-])"
+        "repository:\\s*(?<depName>longhornio/[^\\s]+)\\s+tag:\\s*(?<currentValue>v[\\d.]+)[ \\t]*(?:#[^\\n]*)?\\r?\\n"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
@@ -545,3 +545,4 @@
     }
   ]
 }
+
