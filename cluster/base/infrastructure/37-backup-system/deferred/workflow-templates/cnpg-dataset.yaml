@@ -12,6 +12,11 @@
 #                    and run the policy's restore-checks against it. This is the
 #                    path a total-loss recovery takes: from restic outward.
 #
+# Image and the archive's server name are read from the source Cluster, never
+# written here: a major upgrade changes both at once. The staged copy is filed
+# under the cluster's name whatever the archive calls it, so a restore finds it
+# the same way before and after.
+#
 # Scratch clusters and scratch archives are named after the run (rpc-<uid8>-*)
 # and removed by the recovery point's exit handler, whatever happened.
 #
@@ -53,6 +58,9 @@ spec:
           - name: end-wal
             valueFrom:
               path: /tmp/out/end-wal
+          - name: server-name
+            valueFrom:
+              path: /tmp/out/server-name
       activeDeadlineSeconds: 3600
       volumes:
         - name: tmp
@@ -67,6 +75,10 @@ spec:
             CL="{{inputs.parameters.cluster}}"
             B="rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
             mkdir -p /tmp/out
+            # The directory this cluster archives into: its own name, unless the
+            # plugin is given another one, as after a major upgrade.
+            SERVER="$(kubectl get clusters.postgresql.cnpg.io -n "$NS" "$CL" -o jsonpath='{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
+            echo "${SERVER:-$CL}" > /tmp/out/server-name
             kubectl create -f - > /dev/null 2> /tmp/create.err <<EOF || { grep -v AlreadyExists /tmp/create.err | grep -q . && { cat /tmp/create.err; exit 1; }; true; }
             apiVersion: postgresql.cnpg.io/v1
             kind: Backup
@@ -132,6 +144,7 @@ spec:
         parameters:
           - name: dataset
           - name: cluster
+          - name: server-name
           - name: archive-bucket
           - name: backup-id
           - name: begin-wal
@@ -165,19 +178,20 @@ spec:
           args:
             - |
               set -eu
-              SRV="{{inputs.parameters.cluster}}"
+              CL="{{inputs.parameters.cluster}}"
+              SRV="{{inputs.parameters.server-name}}"
               BUCKET="{{inputs.parameters.archive-bucket}}"
               if [ "$BUCKET" = '-' ]; then BUCKET=recovery; fi
               ID="{{inputs.parameters.backup-id}}"
               BEGIN="{{inputs.parameters.begin-wal}}"
               END="{{inputs.parameters.end-wal}}"
               SRC="local:$BUCKET/postgres/$SRV"
-              mkdir -p "/stage/$SRV"
+              mkdir -p "/stage/$CL"
               # Base backups can be multi-gigabyte objects. Bound rclone's
               # concurrent buffers so the fetch init container stays below its limit.
-              rclone copy --transfers 1 --checkers 2 "$SRC/base/$ID" "/stage/$SRV/base/$ID"
-              [ -s "/stage/$SRV/base/$ID/backup.info" ] || { echo "base backup $ID has no backup.info in the archive"; exit 1; }
-              ls "/stage/$SRV/base/$ID" | grep -q '^data\.tar' || { echo "base backup $ID has no data tar in the archive"; exit 1; }
+              rclone copy --transfers 1 --checkers 2 "$SRC/base/$ID" "/stage/$CL/base/$ID"
+              [ -s "/stage/$CL/base/$ID/backup.info" ] || { echo "base backup $ID has no backup.info in the archive"; exit 1; }
+              ls "/stage/$CL/base/$ID" | grep -q '^data\.tar' || { echo "base backup $ID has no data tar in the archive"; exit 1; }
               # The WAL that makes the base backup consistent: every segment from
               # its first to its last, its backup label, and the timeline
               # histories. Segment names are fixed-width hex, so within a
@@ -192,8 +206,8 @@ spec:
               ' /tmp/wals > /tmp/files
               N="$(grep -c -v -e history -e backup /tmp/files || true)"
               [ "$N" -ge 1 ] || { echo "no WAL between $BEGIN and $END in the archive"; exit 1; }
-              rclone copy --transfers 1 --checkers 2 --files-from /tmp/files "$SRC" "/stage/$SRV"
-              echo "staged base backup $ID and $N WAL segment(s) from $BEGIN to $END"
+              rclone copy --transfers 1 --checkers 2 --files-from /tmp/files "$SRC" "/stage/$CL"
+              echo "staged base backup $ID and $N WAL segment(s) from $BEGIN to $END of server $SRV"
           env:
             - name: HOME
               value: /tmp

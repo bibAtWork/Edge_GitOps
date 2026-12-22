@@ -24,7 +24,6 @@ class KeycloakPgImage(unittest.TestCase):
         image = cluster["spec"]["imageName"]
         self.assertRegex(image, PINNED)
         for path in (
-            "cluster/base/infrastructure/37-backup-system/deferred/workflow-templates/drill-pitr.yaml",
             "cluster/base/infrastructure/37-backup-system/deferred/workflow-templates/drill-keycloak-aws.yaml",
         ):
             with self.subTest(path=path):
