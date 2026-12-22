@@ -57,7 +57,7 @@ spec:
     # appVersion, and Renovate can propose updates against it.
     image:
       repository: ghcr.io/cloudnative-pg/cloudnative-pg
-      tag: 1.30.2
+      tag: 1.30.3
     resources:
       requests:
         cpu: 50m
