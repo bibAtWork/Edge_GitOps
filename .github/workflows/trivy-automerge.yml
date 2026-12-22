@@ -192,10 +192,17 @@ jobs:
           }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # One comment per PR, rewritten on each run. Every Renovate rebase reruns the gate, and
+      # posting anew left up to dozens of identical reports on one PR. The script comes from
+      # the scanned base: the checkout is the PR head, which may predate it.
       - name: Post image gate report
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/image-gate.md
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ steps.decision.outputs.scanned_base }}
+        run: |
+          git show "$BASE_SHA:scripts/ci/pr_comment.py" > /tmp/pr-comment.py
+          python3 -I /tmp/pr-comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --body-file /tmp/image-gate.md
 
       # ── Label auto-merges that still land on a HIGH/CRITICAL image ───────────
       # Chosen policy (the still_high flag in pr-image-gate.py): keep
