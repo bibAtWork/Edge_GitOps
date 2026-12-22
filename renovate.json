@@ -158,6 +158,30 @@
     },
     {
       "customType": "regex",
+      "description": "pgvector mounted by CloudNativePG from its own image. The key is reference:, which no built-in manager reads. The tag ends in the PostgreSQL major and the Debian release, which stay fixed.",
+      "managerFilePatterns": [
+        "/cluster/base/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "reference:\\s*(?<depName>ghcr\\.io/cloudnative-pg/pgvector):(?<currentValue>[\\d.]+-\\d+-(?:bookworm|trixie))(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<compatibility>\\d+-(?:bookworm|trixie))$"
+    },
+    {
+      "customType": "regex",
+      "description": "VectorChord mounted by CloudNativePG from its own image, tagged pg<PostgreSQL major>-v<version>. The major stays fixed.",
+      "managerFilePatterns": [
+        "/cluster/base/.+\\.yaml$/"
+      ],
+      "matchStrings": [
+        "reference:\\s*(?<depName>ghcr\\.io/tensorchord/vchord-scratch):(?<currentValue>pg\\d+-v[\\d.]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^(?<compatibility>pg\\d+)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "customType": "regex",
       "description": "cilium-cli image used by the Talos cilium-install inlineManifest, which installs the CNI at first boot before Flux exists. This was cilium-cli-ci:latest -- an unpinned rolling CI build -- until it went distroless and broke bootstrap outright: the Job's shell form could no longer start. Pinning it is what stops the bootstrap path drifting under us again. Same file as the installer tag above and the same caveat: applied by hand via talosctl, outside Kustomize and Flux.",
       "managerFilePatterns": [
         "/cluster/overlays/.+/talos-machineconfigs/controlplane\\.yaml$/"
@@ -412,6 +436,8 @@
         "immich",
         "ghcr.io/immich-app/immich-charts/immich",
         "ghcr.io/tensorchord/cloudnative-vectorchord",
+        "ghcr.io/tensorchord/vchord-scratch",
+        "ghcr.io/cloudnative-pg/pgvector",
         "immich-app/immich"
       ],
       "groupName": "immich"
