@@ -28,6 +28,8 @@ The repository does not yet have all of it. Remove this section once it does.
 3. The drills read the source cluster's image instead of naming one.
 4. The Renovate version cap and the image tests are per cluster, so two majors can exist during a
    night that stops halfway.
+5. A database with extensions from separate images needs them in its drills and restore clusters
+   too.
 
 ## Preparation, any time before the night
 
@@ -38,8 +40,10 @@ The repository does not yet have all of it. Remove this section once it does.
    first and the Debian release afterwards, in two commits (see "Changing the Debian release").
 4. Data checksums must match between old and new data directory. The operator passes
    `--no-data-checksums` for clusters without them from 1.30.1 on; check the operator version.
-5. Rehearse on a throwaway copy: restore the newest point into a scratch cluster in `backup-system`,
-   change its image to the new major, run the dataset's restore checks, delete it.
+5. Rehearse on a throwaway copy: restore the archive into a scratch cluster in `backup-system`
+   (route A), count the rows of every table, change its image to the new major, then to the new
+   Debian release, compare the counts, run the restore checks and `pg_amcheck`, delete it. Takes a
+   few minutes per database and touches no live cluster.
 6. Prepare one commit per database: image, barman `serverName` (for example `<cluster>-pg<major>`),
    drill images, Renovate cap and test table.
 
@@ -57,7 +61,9 @@ The repository does not yet have all of it. Remove this section once it does.
 6. **Check it:**
    - `select version()`, the dataset's restore checks against the live database;
    - `ANALYZE` (statistics are not carried over);
-   - run `update_extensions.sql` if `pg_upgrade` wrote one; for vector indexes, `REINDEX`;
+   - run `update_extensions.sql` if `pg_upgrade` wrote one;
+   - `pg_amcheck --install-missing --heapallindexed -d <database>`, and `REINDEX` whatever it
+     reports (see "Indexes a new major rejects");
    - use the application.
 7. Only then the next database.
 8. **Start the writers,** then take and promote a recovery point on the new major.
@@ -72,6 +78,46 @@ The repository does not yet have all of it. Remove this section once it does.
 `pg_upgrade` links the old files into the new directory, so after the new server has started there is
 no old data directory to go back to: the backup is the way back. For the filer's database that means
 the AWS copy, because its local copies live in the store it indexes.
+
+## Indexes a new major rejects
+
+An index built by an older release can rely on something the new one no longer allows. The server
+starts and the rows are all there; only `pg_amcheck` says so. Seen in December 2026: an index on a
+`character(n)` column carried over from 16.15 to 18.7 was reported as "metapage incorrectly
+indicates that deduplication is safe", which fits the `bpchar` deduplication fix of the November
+2026 minor releases. `REINDEX INDEX` cleared it. Find candidates beforehand:
+
+```sql
+select distinct i.indexrelid::regclass from pg_index i
+join pg_attribute a on a.attrelid = i.indexrelid
+where a.atttypid = 'bpchar'::regtype;
+```
+
+## Extensions from separate images
+
+The combined VectorChord image exists only for an older Debian release. From PostgreSQL 18 on, the
+standard `minimal` image can load the extensions from their own images instead. Upgrade the major
+on the combined image first (same Debian release), then switch in one commit:
+
+```yaml
+  imageName: ghcr.io/cloudnative-pg/postgresql:<18.x>-minimal-trixie@<digest>
+  postgresql:
+    shared_preload_libraries: [vchord.so]
+    extensions:
+      - name: pgvector
+        image:
+          reference: ghcr.io/cloudnative-pg/pgvector:<installed version>-18-trixie
+      - name: vchord
+        image:
+          reference: ghcr.io/tensorchord/vchord-scratch:pg18-v<installed version>
+        # This image keeps the PostgreSQL directory layout, not CloudNativePG's.
+        extension_control_path: [usr/share/postgresql/18]
+        dynamic_library_path: [usr/lib/postgresql/18/lib]
+```
+
+Check with a nearest-neighbour query that uses the index (`set vchordrq.probes = '1'`) and compare
+the result with the one from before. The same extension images must then be named by the recovery
+drills and restore clusters of that database.
 
 ## Changing the Debian release
 
