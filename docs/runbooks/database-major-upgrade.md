@@ -18,19 +18,6 @@ work and need none of this. A major is decided by a person and follows these ste
 - **Order:** least critical first, the filer's database last. While it is down, all object storage is
   down, including the local backup repository and every WAL archive.
 
-## Before this can be used
-
-The repository does not yet have all of it. Remove this section once it does.
-
-1. A restore test from AWS for every `cnpg` dataset. Today only Keycloak's and the filer's exist.
-2. The recovery workflows and drills read the barman `serverName` from the cluster. Today they assume
-   it equals the cluster name, and a major upgrade has to change it (step 5).
-3. The drills read the source cluster's image instead of naming one.
-4. The Renovate version cap and the image tests are per cluster, so two majors can exist during a
-   night that stops halfway.
-5. A database with extensions from separate images needs them in its drills and restore clusters
-   too.
-
 ## Preparation, any time before the night
 
 1. Read the release notes of the new major and each application's statement of support for it.
@@ -44,18 +31,35 @@ The repository does not yet have all of it. Remove this section once it does.
    (route A), count the rows of every table, change its image to the new major, then to the new
    Debian release, compare the counts, run the restore checks and `pg_amcheck`, delete it. Takes a
    few minutes per database and touches no live cluster.
-6. Prepare one commit per database: image, barman `serverName` (for example `<cluster>-pg<major>`),
-   drill images, Renovate cap and test table.
+6. Prepare one commit per database: `spec.imageName` and, under the barman plugin's parameters, a new
+   `serverName` (for example `<cluster>-pg<major>`). Recovery points and restore drills read both from
+   the cluster, so nothing else in the backup system changes. A major that
+   `scripts/ci/tests/postgres_image.py` does not list yet is added there first.
 
 ## The night
 
 1. **Stop the writers** just before 01:00 (A6 in [backup-recovery.md](backup-recovery.md); suspend
    the CronJobs that write).
 2. **Back up:** the 01:00 recovery points must be `VALIDATED` for every dataset being upgraded.
-3. **Copy to the cloud:** run the promotion now instead of at 03:00. Each point must be
-   `REMOTE_VERIFIED`.
-4. **Test the cloud copy:** restore each from AWS into a scratch cluster on the current image and run
-   its restore checks. The promotion's own verification reads indexes, not data, and is not enough.
+3. **Copy to the cloud:** run the promotion now instead of at 03:00, once per application. Each point
+   must be `REMOTE_VERIFIED`.
+
+   ```bash
+   kubectl create -f - <<EOF
+   apiVersion: argoproj.io/v1alpha1
+   kind: Workflow
+   metadata: {generateName: promote-keycloak-manual-, namespace: backup-system}
+   spec:
+     workflowTemplateRef: {name: promote}
+     arguments: {parameters: [{name: application, value: keycloak}]}
+   EOF
+   ```
+
+4. **Test the cloud copy:** set `dataset` in
+   [`drill-cnpg-aws.yaml`](recovery/drill-cnpg-aws.yaml) and `kubectl create -f` it, once per database.
+   Each restores from AWS on the image the database runs and applies the policy's restore checks. They
+   can run at the same time; in December 2026 they took 3 minutes (Keycloak) to 10 (screener). The
+   promotion's own verification reads indexes, not data, and is not enough.
 5. **Upgrade,** one database at a time: merge its commit. The operator stops the pod, runs the
    upgrade job and starts the new server. Wait for `Cluster in healthy state`.
 6. **Check it:**
@@ -116,8 +120,9 @@ on the combined image first (same Debian release), then switch in one commit:
 ```
 
 Check with a nearest-neighbour query that uses the index (`set vchordrq.probes = '1'`) and compare
-the result with the one from before. The same extension images must then be named by the recovery
-drills and restore clusters of that database.
+the result with the one from before. Recovery points and the AWS drill copy the extension images from
+the cluster. The same commit adds a Renovate manager for each `reference:` (in `renovate.json` on
+both branches): no built-in manager reads that key, so without one the extensions stop being updated.
 
 ## Changing the Debian release
 
@@ -137,5 +142,7 @@ and the database's own collation (`datcollate`) is `C`. Revert the commit to go 
 - A point taken before the upgrade restores only on the old major's image, and point-in-time recovery
   does not cross a major. Write the date and both images into
   [backup-recovery.md](backup-recovery.md).
+- The restore drills take the image from the running cluster, so they fail until a point taken on the
+  new major is in AWS. Step 8 of the night does that; do not leave it for the next morning.
 - Keep the old archive (`postgres/<old serverName>/`) until the new major has 14 days of validated
   points, then delete it.
