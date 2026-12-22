@@ -305,7 +305,7 @@ spec:
         name: barman-cloud.cloudnative-pg.io
         parameters:
           barmanObjectName: restore-archive
-          serverName: keycloak-pg    # the source cluster
+          serverName: keycloak-pg    # the source's plugin serverName; its name if it sets none
 EOF
 kubectl wait clusters.postgresql.cnpg.io -n backup-system restore-keycloak --for=condition=Ready --timeout=30m
 kubectl exec -n backup-system restore-keycloak-1 -c postgres -- psql -U postgres -d keycloak -c 'select count(*) from realm'

@@ -51,6 +51,12 @@ spec:
           - |
             set -eu
             S="drill-{{=sprig.trunc(8, workflow.uid)}}-pitr"
+            # Image and archive directory as the database has them now, so the
+            # drill holds after a PostgreSQL major upgrade.
+            get() { kubectl get clusters.postgresql.cnpg.io -n lakehouse lakehouse-pg -o jsonpath="$1"; }
+            IMAGE="$(get '{.spec.imageName}')"
+            SERVER="$(get '{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
+            [ -n "$IMAGE" ] || { echo "cannot read the image of lakehouse/lakehouse-pg"; exit 1; }
             # Allow enough time for a later WAL segment to exist, even when the
             # lakehouse has had little activity.
             TARGET=$(( $(date -u +%s) - 1800 ))
@@ -66,7 +72,7 @@ spec:
               labels:
                 recovery-scratch: "true"
             spec:
-              imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3
+              imageName: $IMAGE
               instances: 1
               enablePDB: false
               stopDelay: 30
@@ -91,7 +97,7 @@ spec:
                     name: barman-cloud.cloudnative-pg.io
                     parameters:
                       barmanObjectName: restore-lakehouse-archive
-                      serverName: lakehouse-pg
+                      serverName: ${SERVER:-lakehouse-pg}
             EOF
             if ! kubectl wait clusters.postgresql.cnpg.io -n backup-system "$S" --for=condition=Ready --timeout=1800s; then
               echo "DRILL: $S did not come up: $(kubectl get clusters.postgresql.cnpg.io -n backup-system "$S" -o jsonpath='{.status.phase} {.status.phaseReason}')"
