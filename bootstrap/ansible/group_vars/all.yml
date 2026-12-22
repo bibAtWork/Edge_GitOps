@@ -3,7 +3,7 @@
 # renovate: datasource=github-releases depName=siderolabs/talos
 talosctl_version:  "1.14.7"
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-kubectl_version:   "1.37.4"
+kubectl_version:   "1.38.0"
 # renovate: datasource=github-releases depName=fluxcd/flux2
 flux_version:      "2.10.2"
 # renovate: datasource=github-releases depName=getsops/sops
