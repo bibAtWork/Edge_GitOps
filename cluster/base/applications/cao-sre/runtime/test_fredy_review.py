@@ -82,16 +82,29 @@ class FredyReviewTests(unittest.TestCase):
             fredy_review.main()
             status = json.loads((Path(temporary) / "status.json").read_text())
         self.assertEqual(json.loads(output.call_args.args[0]), {"execute": False, "output": {}})
-        self.assertEqual((status["failures"], status["error"]), (2, "URLError"))
+        # Both runs are on one day, so one failed day.
+        self.assertEqual((status["failures"], status["error"]), (1, "URLError"))
         self.assertNotIn("last_success", status)
+
+    def test_failures_are_counted_in_days_not_runs(self):
+        day = 86400
+        with tempfile.TemporaryDirectory() as temporary, patch.object(fredy_review, "STATE", Path(temporary)):
+            counts = []
+            for now in (100, 200, 5000, day + 100, day + 200, 2 * day + 100):
+                fredy_review.record("HTTPError", now=now)
+                counts.append(json.loads((Path(temporary) / "status.json").read_text())["failures"])
+        self.assertEqual(counts, [1, 1, 1, 2, 2, 3])
 
     def test_success_clears_the_failure_count_and_is_timestamped(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(fredy_review, "STATE", Path(temporary)):
             fredy_review.record("HTTPError", now=100)
-            fredy_review.record("HTTPError", now=200)
-            fredy_review.record(now=300)
+            fredy_review.record("HTTPError", now=86400 + 200)
+            fredy_review.record(now=86400 + 300)
             status = json.loads((Path(temporary) / "status.json").read_text())
-        self.assertEqual(status, {"last_attempt": 300, "failures": 0, "error": None, "last_success": 300})
+            fredy_review.record("HTTPError", now=2 * 86400 + 400)
+            after = json.loads((Path(temporary) / "status.json").read_text())
+        self.assertEqual((status["failures"], status["error"], status["last_success"]), (0, None, 86400 + 300))
+        self.assertEqual(after["failures"], 1)
 
     def test_a_status_file_that_cannot_be_written_does_not_fail_the_gate(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(fredy_review, "STATE", Path(temporary)), \

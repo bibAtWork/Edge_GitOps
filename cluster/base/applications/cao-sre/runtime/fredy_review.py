@@ -127,8 +127,15 @@ def gate():
 def record(error=None, now=None):
     """Keep what the metrics and the alert need: when the gate last worked and how often in a row it did not."""
     now = int(time.time() if now is None else now)
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
     status = load(STATE / "status.json") or {}
-    failures = 0 if error is None else int(status.get("failures") or 0) + 1
+    failures = int(status.get("failures") or 0)
+    # The alert speaks of days. A pod restart or a manual run on a day that already failed is not another one.
+    if error is None:
+        failures = 0
+    elif status.get("failed_on") != today:
+        failures += 1
+        status["failed_on"] = today
     status.update(last_attempt=now, failures=failures, error=error)
     if error is None:
         status["last_success"] = now
