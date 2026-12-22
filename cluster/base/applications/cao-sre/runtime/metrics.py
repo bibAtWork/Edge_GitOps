@@ -10,6 +10,7 @@ from pathlib import Path
 QUEUE = Path(os.environ.get("CAO_CREW_QUEUE", "/home/cao/crew-queue"))
 GATE_STATUS = Path(os.environ.get("CAO_GATE_STATUS", "/home/cao/gate-status.json"))
 INFRA_STATUS = Path(os.environ.get("CAO_INFRA_GATE_STATUS", "/home/cao/infra-gate-status.json"))
+FREDY_STATUS = Path(os.environ.get("CAO_FREDY_STATUS", "/home/cao/fredy-review/status.json"))
 STATES = ("queued", "running", "waiting", "completed", "needs_review")
 RECOVERY = Path(os.environ.get("CAO_RECOVERY_DIR", "/home/cao/recovery"))
 VERIFICATIONS = ("pending", "recovered", "recurred", "durable")
@@ -30,6 +31,28 @@ def verification_counts():
         if status in VERIFICATIONS:
             counts[(kind, status)] += 1
     return counts
+
+
+def fredy_lines():
+    """The daily upstream review, once it has run. Before its first run there is nothing to report,
+    and an alert on a missing series would fire for the day it takes to arrive."""
+    try:
+        status = json.loads(FREDY_STATUS.read_text(encoding="utf-8"))
+        failures = int(status["failures"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    lines = [
+        "# HELP cao_sre_fredy_review_consecutive_failures Daily Fredy review gate runs that failed in a row.",
+        "# TYPE cao_sre_fredy_review_consecutive_failures gauge",
+        f"cao_sre_fredy_review_consecutive_failures {failures}",
+    ]
+    if status.get("last_success"):
+        lines.extend((
+            "# HELP cao_sre_fredy_review_last_success_timestamp_seconds Last successful Fredy review gate run.",
+            "# TYPE cao_sre_fredy_review_last_success_timestamp_seconds gauge",
+            f"cao_sre_fredy_review_last_success_timestamp_seconds {int(status['last_success'])}",
+        ))
+    return lines
 
 
 def snapshot():
@@ -74,6 +97,7 @@ def snapshot():
         "# TYPE cao_sre_crew_last_completion_timestamp_seconds gauge",
         f"cao_sre_crew_last_completion_timestamp_seconds {latest_completion}",
     ))
+    lines.extend(fredy_lines())
     verified = verification_counts()
     lines.extend((
         "# HELP cao_sre_rca_verifications Confirmed RCA causes by later observed outcome.",
