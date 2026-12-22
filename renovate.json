@@ -255,6 +255,16 @@
       "groupName": "sre-agent"
     },
     {
+      "description": "The PostgreSQL majors this platform runs. Releases within them arrive as pull requests, for every image that carries a server or a client. Adding or dropping a major is this one list (on both branches), and CI refuses a pinned version outside it. It does not move a database to another major.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": [
+        "ghcr.io/cloudnative-pg/postgresql",
+        "ghcr.io/tensorchord/cloudnative-vectorchord",
+        "docker.io/library/postgres"
+      ],
+      "allowedVersions": "/^(16|17|18)([.-]|$)/"
+    },
+    {
       "description": "A PostgreSQL major is a database upgrade (docs/runbooks/database-major-upgrade.md), not an image bump, and must never arrive as an automated PR. Each CNPG cluster stays on the major it is on; patch releases and digests still flow.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
@@ -265,6 +275,11 @@
       "description": "PostgreSQL 16.15 to 16.16 is a maintenance patch in PostgreSQL's two-part versioning. Classify it as patch so the critical-component policy permits these fixes while a new major stays manual.",
       "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
       "versioning": "regex:^(?<major>\\d+)\\.(?<patch>\\d+)(?:-(?<compatibility>minimal-(?:bookworm|trixie)))?$"
+    },
+    {
+      "description": "The psql client images are versioned like the server, so 17.12 to 17.13 is a patch and follows the same merge path as the server's.",
+      "matchPackageNames": ["docker.io/library/postgres"],
+      "versioning": "regex:^(?<major>\\d+)(?:\\.(?<patch>\\d+))?(?:-(?<compatibility>alpine))?$"
     },
     {
       "description": "The built-in kubernetes manager line-matches every `image:` field in any /cluster/.+\\.yaml$ file regardless of `kind:`, so without this it independently proposes bumps to the talosctl image tags inside the SUC Plan files (talos-controlplane/worker/on-demand/kubernetes-upgrade.yaml). Those are Kustomize `replacements` placeholders now (config/kustomization.yaml), not pins -- a bump from this manager would edit a value that gets overwritten at build time anyway, in an ungrouped PR unrelated to the versions.env-driven update.",

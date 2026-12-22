@@ -31,8 +31,6 @@ class RenovateCoverage(unittest.TestCase):
                  if "ghcr.io/cloudnative-pg/postgresql" in r.get("matchPackageNames", [])]
         self.assertTrue(any(r.get("matchUpdateTypes") == ["major"] and r.get("enabled") is False
                             for r in rules))
-        # A version cap would have to be edited per cluster as each one moves to a new major.
-        self.assertFalse(any("allowedVersions" in r for r in rules))
         expression = next(r["versioning"] for r in rules if "versioning" in r)
         versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
         for tag, major, release in (("16.16-minimal-bookworm", "16", "minimal-bookworm"),
@@ -41,6 +39,17 @@ class RenovateCoverage(unittest.TestCase):
                 match = versioning.match(tag)
                 self.assertEqual((match.group("major"), match.group("compatibility")), (major, release))
         self.assertIsNone(versioning.match("18.7-standard-trixie"))
+
+    def test_a_client_image_release_is_a_patch_like_the_server_release(self):
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        expression = next(r["versioning"] for r in config["packageRules"]
+                          if "docker.io/library/postgres" in r.get("matchPackageNames", []) and "versioning" in r)
+        versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
+        for tag, major, patch in (("17.12-alpine", "17", "12"), ("18.7-alpine", "18", "7")):
+            with self.subTest(tag=tag):
+                match = versioning.match(tag)
+                self.assertEqual((match.group("major"), match.group("patch"), match.group("compatibility")),
+                                 (major, patch, "alpine"))
 
     def setUp(self):
         self.file = "cluster/base/test.yaml"
