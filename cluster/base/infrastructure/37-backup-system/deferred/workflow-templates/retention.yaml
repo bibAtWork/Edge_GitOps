@@ -181,7 +181,7 @@ spec:
             valueFrom:
               path: /tmp/out/eligible
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -480,7 +480,7 @@ spec:
         parameters:
           - name: removed
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
