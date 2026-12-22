@@ -33,8 +33,9 @@ work and need none of this. A major is decided by a person and follows these ste
    few minutes per database and touches no live cluster.
 6. Prepare one commit per database: `spec.imageName` and, under the barman plugin's parameters, a new
    `serverName` (for example `<cluster>-pg<major>`). Recovery points and restore drills read both from
-   the cluster, so nothing else in the backup system changes. A major that
-   `scripts/ci/tests/postgres_image.py` does not list yet is added there first.
+   the cluster, so nothing else in the backup system changes. The majors that may run here are one list, the `allowedVersions`
+   rule for PostgreSQL in `renovate.json`; releases within it arrive as pull requests, and CI refuses any
+   other major. A new major is added to that list first, on both branches.
 
 ## The night
 
@@ -139,6 +140,7 @@ and the database's own collation (`datcollate`) is `C`. Revert the commit to go 
 
 ## Afterwards
 
+- Once no database is left on a major, remove it from the list in `renovate.json`.
 - A point taken before the upgrade restores only on the old major's image, and point-in-time recovery
   does not cross a major. Write the date and both images into
   [backup-recovery.md](backup-recovery.md).
