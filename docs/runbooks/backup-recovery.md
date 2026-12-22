@@ -305,7 +305,7 @@ spec:
         name: barman-cloud.cloudnative-pg.io
         parameters:
           barmanObjectName: restore-archive
-          serverName: keycloak-pg    # the source cluster
+          serverName: keycloak-pg    # the source's plugin serverName; its name if it sets none
 EOF
 kubectl wait clusters.postgresql.cnpg.io -n backup-system restore-keycloak --for=condition=Ready --timeout=30m
 kubectl exec -n backup-system restore-keycloak-1 -c postgres -- psql -U postgres -d keycloak -c 'select count(*) from realm'
@@ -544,6 +544,7 @@ which carries the actual steps.
 | [`drill-filer-aws.yaml`](recovery/drill-filer-aws.yaml) | route C end to end: `filer-db` from AWS, staged in the vault, recovered into a scratch cluster, checked, the staged copy removed |
 | [`drill-pitr.yaml`](recovery/drill-pitr.yaml) | route A: Keycloak thirty minutes back, from the live archive |
 | [`drill-keycloak-aws.yaml`](recovery/drill-keycloak-aws.yaml) | route C for Keycloak: its newest remotely verified database point from AWS, staged in the vault, recovered into a scratch cluster and checked against the policy's realm/user/client minimums |
+| [`drill-cnpg-aws.yaml`](recovery/drill-cnpg-aws.yaml) | route C for any CNPG database, by hand: set `dataset`; the two drills above run the same restore on a schedule |
 
 ```bash
 kubectl create -f docs/runbooks/recovery/drill-filer-aws.yaml

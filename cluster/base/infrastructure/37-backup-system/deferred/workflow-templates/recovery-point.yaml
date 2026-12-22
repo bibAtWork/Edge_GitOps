@@ -384,6 +384,8 @@ spec:
                   value: "{{inputs.parameters.dataset}}"
                 - name: cluster
                   value: "{{inputs.parameters.cluster}}"
+                - name: server-name
+                  value: "{{steps.backup.outputs.parameters.server-name}}"
                 - name: backup-id
                   value: "{{steps.backup.outputs.parameters.backup-id}}"
                 - name: archive-bucket

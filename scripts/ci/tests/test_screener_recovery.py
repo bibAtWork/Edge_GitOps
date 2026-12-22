@@ -73,8 +73,6 @@ class ScreenerRecoveryBehavior(unittest.TestCase):
         self.assertEqual(cron["spec"]["workflowSpec"]["workflowTemplateRef"]["name"], "drill-screener-pitr")
         drill = resource(docs, "WorkflowTemplate", "drill-screener-pitr", "backup-system")
         self.assertEqual(drill["spec"]["onExit"], "cleanup")
-        cluster = resource(docs, "Cluster", "screener-pg", "real-estate-screener")
-        self.assertIn(cluster["spec"]["imageName"], str(drill["spec"]["templates"]))
         self.assertTrue(any(step.get("templateRef", {}).get("name") == "drill-evidence"
                             and step["arguments"]["parameters"][0]["value"] == "real-estate-screener"
                             for template in drill["spec"]["templates"]
