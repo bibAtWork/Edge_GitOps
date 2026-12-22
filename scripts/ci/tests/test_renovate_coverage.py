@@ -17,18 +17,39 @@ class RenovateCoverage(unittest.TestCase):
         manager = next(m for m in config["customManagers"]
                        if "cloudnative-pg/postgresql" in str(m.get("matchStrings")))
         expression = manager["matchStrings"][0].replace("(?<", "(?P<")
-        for tag in ("16.15", "16.15-minimal-bookworm"):
+        for tag in ("16.15", "16.15-minimal-bookworm", "18.7-minimal-trixie"):
             with self.subTest(tag=tag):
                 match = re.search(expression, f"imageName: ghcr.io/cloudnative-pg/postgresql:{tag}")
                 self.assertEqual(match.group("currentValue"), tag)
         digest = "sha256:" + "a" * 64
         pinned = re.search(expression, f"imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@{digest}")
         self.assertEqual(pinned.group("currentDigest"), digest)
-        rule = next(r for r in config["packageRules"]
-                    if "ghcr.io/cloudnative-pg/postgresql" in r.get("matchPackageNames", []))
-        allowed = re.compile(rule["allowedVersions"].strip("/"))
-        self.assertIsNotNone(allowed.fullmatch("16.16-minimal-bookworm"))
-        self.assertIsNone(allowed.fullmatch("17.0-minimal-bookworm"))
+
+    def test_a_postgresql_major_is_never_proposed_and_patches_keep_their_debian_release(self):
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text())
+        rules = [r for r in config["packageRules"]
+                 if "ghcr.io/cloudnative-pg/postgresql" in r.get("matchPackageNames", [])]
+        self.assertTrue(any(r.get("matchUpdateTypes") == ["major"] and r.get("enabled") is False
+                            for r in rules))
+        expression = next(r["versioning"] for r in rules if "versioning" in r)
+        versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
+        for tag, major, release in (("16.16-minimal-bookworm", "16", "minimal-bookworm"),
+                                    ("18.7-minimal-trixie", "18", "minimal-trixie")):
+            with self.subTest(tag=tag):
+                match = versioning.match(tag)
+                self.assertEqual((match.group("major"), match.group("compatibility")), (major, release))
+        self.assertIsNone(versioning.match("18.7-standard-trixie"))
+
+    def test_a_client_image_release_is_a_patch_like_the_server_release(self):
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        expression = next(r["versioning"] for r in config["packageRules"]
+                          if "docker.io/library/postgres" in r.get("matchPackageNames", []) and "versioning" in r)
+        versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
+        for tag, major, patch in (("17.12-alpine", "17", "12"), ("18.7-alpine", "18", "7")):
+            with self.subTest(tag=tag):
+                match = versioning.match(tag)
+                self.assertEqual((match.group("major"), match.group("patch"), match.group("compatibility")),
+                                 (major, patch, "alpine"))
 
     def setUp(self):
         self.file = "cluster/base/test.yaml"

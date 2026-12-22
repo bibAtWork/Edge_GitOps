@@ -16,6 +16,7 @@ resources:
   - workflow-templates/drill-evidence.yaml
   - workflow-templates/drill-files-aws.yaml
   - workflow-templates/drill-sqlite-aws.yaml
+  - workflow-templates/drill-cnpg-aws.yaml
   - workflow-templates/drill-filer-aws.yaml
   - workflow-templates/drill-pitr.yaml
   - workflow-templates/drill-screener-pitr.yaml
