@@ -58,6 +58,12 @@ SCOPE = "pilot"
 SIGNALS = "off"
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
+# What a reader sees under each state marker, keyed by the marker's kind.
+STATE_NOTES = {
+    "rollout": "Cluster maintainer: merge requested, a cluster check follows it.",
+    "healthy": "Cluster maintainer: the cluster was healthy after the merge.",
+    "restored": "Cluster maintainer: the previous version is running again.",
+}
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
 EQUIVALENT_CHARTS = {"cluster/base/infrastructure/12-zot/operator/helmrelease.yaml": "zot"}
 CHART_VERSION_LINE = re.compile(r"[+-] {6}version: ((\d+)\.(\d+)\.(\d+))")
@@ -513,12 +519,17 @@ def commit(github, revision):
 
 
 def owner_comment(github, number, marker, create=False):
+    """Whether the owner's account recorded this state on the PR; with `create`, record it."""
     endpoint = f"{SOURCE}/issues/{number}/comments"
-    if any(item["user"]["login"].casefold() == OWNER.casefold() and item["body"] == marker
+    # The marker is the whole first line. Comments written before the visible note are the marker alone.
+    if any(item["user"]["login"].casefold() == OWNER.casefold()
+           and (item["body"] == marker or item["body"].startswith((marker + "\n", marker + "\r\n")))
            for item in github.pages(endpoint)):
         return True
     if create:
-        github.request(endpoint, {"body": marker})
+        # A marker is an HTML comment: on its own it renders as an empty comment.
+        kind = marker.split(":")[1]
+        github.request(endpoint, {"body": f"{marker}\n{STATE_NOTES[kind]}"})
     return False
 
 
