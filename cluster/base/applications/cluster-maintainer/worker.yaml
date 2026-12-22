@@ -13,7 +13,9 @@ metadata:
 spec:
   schedule: "*/15 * * * *"
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 8
+  # A day of runs at this schedule. The decision log lives only in these Jobs' pods, and judging
+  # report mode needs the lines from the night.
+  successfulJobsHistoryLimit: 96
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
