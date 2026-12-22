@@ -1,0 +1,19 @@
+# Restore one CNPG database's newest remotely verified point from AWS into a
+# scratch cluster and run the policy's restore-checks against it. Set the dataset
+# as the recovery policy names it: keycloak-db, filer-db, immich-db, screener-db
+# or lakehouse-db.
+# The Flux-managed template is in 37-backup-system/deferred/workflow-templates/.
+apiVersion: argoproj.io/v1alpha1
+kind: Workflow
+metadata:
+  generateName: drill-cnpg-aws-
+  namespace: backup-system
+  labels:
+    recovery-scratch: "true"
+spec:
+  workflowTemplateRef:
+    name: drill-cnpg-aws
+  arguments:
+    parameters:
+      - name: dataset
+        value: screener-db
