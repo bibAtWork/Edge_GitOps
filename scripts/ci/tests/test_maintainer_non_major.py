@@ -246,5 +246,40 @@ class FeedbackTest(NonMajor):
         self.assertEqual(len(self.sync("human review (major-update)")), 1)
 
 
+class StateCommentTest(unittest.TestCase):
+    """The markers are the worker's memory across runs; the note below them is for readers."""
+
+    MARKERS = (worker.rollout_marker(HEAD, BASE), worker.healthy_marker(MERGED),
+               f"<!-- cluster-maintainer:restored:{MERGED} -->")
+
+    def github(self, *bodies, login=worker.OWNER):
+        github = Mock()
+        github.pages.return_value = [{"body": body, "user": {"login": login}} for body in bodies]
+        return github
+
+    def test_a_new_state_comment_is_visible(self):
+        for marker in self.MARKERS:
+            github = self.github()
+            self.assertFalse(worker.owner_comment(github, 7, marker, create=True))
+            body = github.request.call_args.args[1]["body"]
+            self.assertEqual(body.split("\n")[0], marker)
+            visible = body.split("\n", 1)[1].strip()
+            self.assertTrue(visible.startswith("Cluster maintainer: "), visible)
+
+    def test_recorded_state_is_found_and_not_posted_again(self):
+        marker = self.MARKERS[0]
+        # Written now, saved through the web editor, and written before the note existed.
+        for body in (f"{marker}\nnote", f"{marker}\r\nnote", marker):
+            github = self.github(body)
+            self.assertTrue(worker.owner_comment(github, 7, marker, create=True), body)
+            github.request.assert_not_called()
+
+    def test_only_the_owners_first_line_counts(self):
+        marker = self.MARKERS[1]
+        self.assertFalse(worker.owner_comment(self.github(f"{marker}\nnote", login="someone"), 7, marker))
+        self.assertFalse(worker.owner_comment(self.github(f"> quoted\n{marker}"), 7, marker))
+        self.assertFalse(worker.owner_comment(self.github(f"{marker} and more"), 7, marker))
+
+
 if __name__ == "__main__":
     unittest.main()
