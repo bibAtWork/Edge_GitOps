@@ -382,7 +382,7 @@ def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int
     if path.endswith((".image", ".imageName")):
         repo, raw = split_ref(raw.split("@", 1)[0])
         if repo.endswith("cloudnative-pg/postgresql"):
-            match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-bookworm))?", raw)
+            match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-(?:bookworm|trixie)))?", raw)
             if match:
                 return (int(match.group(1)), 0, int(match.group(2)),
                         match.group(3) or "", 0)
