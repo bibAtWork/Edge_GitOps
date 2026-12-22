@@ -57,5 +57,25 @@ class ImageReferences(unittest.TestCase):
                 self.assertFalse(self.verdict("16.15", "16.16", scores)["merge"])
 
 
+    def test_an_extension_image_is_seen_by_the_gate(self):
+        reference = "ghcr.io/tensorchord/vchord-scratch:pg18-v1.1.1"
+        doc = cluster("18.7")
+        doc["spec"]["postgresql"] = {"extensions": [{"name": "vchord", "image": {"reference": reference}}]}
+        self.assertIn(reference, GATE.static_images(doc)[0].values())
+        rendered = set()
+        GATE._collect_rendered(doc, rendered)
+        self.assertIn(reference, rendered)
+
+    def test_extension_updates_within_their_postgresql_major_are_ordered(self):
+        for old, new, merges in (
+                ("ghcr.io/tensorchord/vchord-scratch:pg18-v1.1.1", "ghcr.io/tensorchord/vchord-scratch:pg18-v1.2.0", True),
+                ("ghcr.io/tensorchord/vchord-scratch:pg18-v1.1.1", "ghcr.io/tensorchord/vchord-scratch:pg19-v1.1.1", False),
+                ("ghcr.io/cloudnative-pg/pgvector:0.8.6-18-trixie", "ghcr.io/cloudnative-pg/pgvector:0.8.7-18-trixie", True)):
+            result = {"pairs": [{"kind": "static", "file": "db.yaml", "path": "x", "old": old, "new": new}]}
+            with self.subTest(new=new), patch.object(GATE, "scan_image", return_value=0.0), \
+                    patch.object(GATE, "better_candidate", return_value=(True, "latest")):
+                self.assertEqual(GATE.evaluate(result, "trivy", "crane", ["minor-update"])["merge"], merges)
+
+
 if __name__ == "__main__":
     unittest.main()
