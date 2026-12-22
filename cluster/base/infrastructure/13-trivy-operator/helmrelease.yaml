@@ -30,7 +30,7 @@ spec:
     image:
       registry: mirror.gcr.io
       repository: aquasec/trivy-operator
-      tag: 0.36.1
+      tag: 0.37.0
 
     operator:
       # Efficiency review 2026-08-17: this key was misspelled
