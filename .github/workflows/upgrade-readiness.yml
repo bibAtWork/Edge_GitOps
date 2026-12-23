@@ -1,0 +1,29 @@
+name: Upgrade readiness
+
+# A held Talos or Kubernetes minor becomes mergeable by the passing of time or by a
+# change in the CVE databases, neither of which raises an event. Once a day the CVE
+# gate is run again for each. GitHub schedules only from the default branch, so this
+# file is on main as well and checks out the branch the updates target.
+
+on:
+  schedule:
+    - cron: '40 6 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+
+jobs:
+  recheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ops/talos_linux
+
+      - name: Evaluate held Talos and Kubernetes updates again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/upgrade_recheck.py
