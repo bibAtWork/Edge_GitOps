@@ -18,7 +18,7 @@ metadata:
   name: immich-pg
   namespace: immich
 spec:
-  imageName: ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1
+  imageName: ghcr.io/tensorchord/cloudnative-vectorchord:18-1.1.1
 
   # Single instance and no PDB, for the reasons recorded on keycloak-pg
   # (26-keycloak/postgres-cluster.yaml): one node, so a replica has nowhere to
@@ -72,6 +72,8 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: recovery
+        # A new archive per major: the old one stays restorable.
+        serverName: immich-pg-pg18
 
   # longhorn-db, as for the StatefulSet: Retain, so a stray PVC delete cannot
   # destroy PGDATA, and best-effort locality, so a commit takes no network hop.
