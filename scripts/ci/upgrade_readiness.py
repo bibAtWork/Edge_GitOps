@@ -12,6 +12,8 @@ that would never pass.
 The CVE score is the image gate's: the highest CVSS among CRITICAL and HIGH
 findings. Kubernetes is scanned as the images this cluster runs; Talos as the
 package list SideroLabs publishes with each release, plus its security advisories.
+Trivy matches only the Go binaries in that list: a kernel vulnerability counts
+only once SideroLabs publishes an advisory for it.
 A score that cannot be established never counts as lower, so only age can then
 pass the update.
 """
