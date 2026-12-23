@@ -33,6 +33,17 @@ metadata:
 spec:
   entrypoint: main
   onExit: cleanup
+  # Bound the active workflow, including steps waiting for the repository-init
+  # lock before a pod exists. The clock starts after the workflow-level lock
+  # admits the run.
+  activeDeadlineSeconds: 21600
+  # Database and file restore tests write to the same storage on this node.
+  parallelism: 1
+  # Serialize scheduled, catch-up, and manual recovery points, so concurrent
+  # scratch restores cannot saturate the single node's storage.
+  synchronization:
+    mutexes:
+      - name: recovery-point-run
   arguments:
     parameters:
       - name: application
@@ -373,6 +384,8 @@ spec:
                   value: "{{inputs.parameters.dataset}}"
                 - name: cluster
                   value: "{{inputs.parameters.cluster}}"
+                - name: server-name
+                  value: "{{steps.backup.outputs.parameters.server-name}}"
                 - name: backup-id
                   value: "{{steps.backup.outputs.parameters.backup-id}}"
                 - name: archive-bucket
@@ -429,7 +442,7 @@ spec:
           - name: files
           - name: bytes
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -495,7 +508,7 @@ spec:
             valueFrom:
               path: /tmp/record.json
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -596,7 +609,7 @@ spec:
           duration: 30s
           factor: "2"
       container:
-        image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -725,7 +738,7 @@ spec:
           duration: 30s
           factor: "2"
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |

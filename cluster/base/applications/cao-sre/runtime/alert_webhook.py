@@ -15,7 +15,7 @@ STATE = Path(os.environ.get("CAO_ALERT_STATE", "/home/cao/alert-state.json"))
 TOKEN = os.environ.get("CAO_ALERT_WEBHOOK_TOKEN", "")
 SCREENER = frozenset(("RealEstateScreenerUnavailable", "RealEstateScreenerFunctionalityFailed"))
 INFRA = frozenset(("PlatformCanarySyntheticFailed", "RecoveryPointStale",
-                   "RecoveryOffsiteStale", "LonghornDiskNotReady", "LakehouseGoldStale"))
+                   "RecoveryOffsiteStale", "LonghornDiskNotReady", "LakehouseGoldStale", "PaperlessUnavailable"))
 ALLOWED = SCREENER | INFRA
 # Grafana includes the full alert objects and a rendered message for up to ten alerts.
 MAX_BYTES = 64 * 1024
@@ -102,10 +102,19 @@ def apply_notification(state, payload, timestamp):
     return current
 
 
-def read_state():
+def read_state(strict=False):
+    """Return stored alerts. With strict, raise if the store exists but is unreadable.
+
+    An empty result then reliably means no alert is firing, which the recovery
+    check needs before it may count an alert as absent.
+    """
     try:
         return json.loads(STATE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 

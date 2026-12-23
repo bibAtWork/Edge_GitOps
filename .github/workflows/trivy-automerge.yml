@@ -124,14 +124,14 @@ jobs:
       # renovate: datasource=github-releases depName=helm/helm
       - name: Install Helm (chart rendering)
         run: |
-          VERSION=v4.3.2
+          VERSION=v4.3.3
           curl -fsSL "https://get.helm.sh/helm-${VERSION}-linux-amd64.tar.gz" \
             | tar -xz -C /tmp linux-amd64/helm
           install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
           helm version --short
 
       - name: Install PyYAML
-        run: pip install --quiet "pyyaml==6.0.3"
+        run: pip install --quiet "pyyaml==6.0.5"
 
       # ── Resolve every changed image, then decide ─────────────────────────────
       #
@@ -192,10 +192,17 @@ jobs:
           }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # One comment per PR, rewritten on each run. Every Renovate rebase reruns the gate, and
+      # posting anew left up to dozens of identical reports on one PR. The script comes from
+      # the scanned base: the checkout is the PR head, which may predate it.
       - name: Post image gate report
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr comment ${{ github.event.pull_request.number }} --body-file /tmp/image-gate.md
+          PR: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ steps.decision.outputs.scanned_base }}
+        run: |
+          git show "$BASE_SHA:scripts/ci/pr_comment.py" > /tmp/pr-comment.py
+          python3 -I /tmp/pr-comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --body-file /tmp/image-gate.md
 
       # ── Label auto-merges that still land on a HIGH/CRITICAL image ───────────
       # Chosen policy (the still_high flag in pr-image-gate.py): keep
@@ -219,20 +226,7 @@ jobs:
         env:
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
         run: |
-          version_file=cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env
-          if ! git diff --quiet "$SCANNED_BASE" HEAD -- "$version_file"; then
-            # Renovate adds labels through separate events. Check the versions
-            # directly so a new Talos/Kubernetes minor cannot slip through
-            # before its manual-review label arrives.
-            for key in TALOS_VERSION KUBERNETES_VERSION; do
-              previous=$(git show "$SCANNED_BASE:$version_file" | sed -n "s/^${key}=//p")
-              proposed=$(sed -n "s/^${key}=//p" "$version_file")
-              if [[ -z "$previous" || -z "$proposed" || "${previous%.*}" != "${proposed%.*}" ]]; then
-                echo "$key changes version line or is missing; manual review required"
-                exit 1
-              fi
-            done
-          fi
+          python3 scripts/ci/check_upgrade_major.py --base "$SCANNED_BASE"
 
   merge:
     name: Verify Renovate update for merge
@@ -263,8 +257,11 @@ jobs:
           if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
           python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
             --wait 600 "${retry[@]}"
+      # This worker checks no health after merging, so critical components stay with the cluster's.
       - name: Merge with the existing GitHub Actions worker
-        if: vars.RENOVATE_MERGE_OWNER != 'cluster'
+        if: >-
+          vars.RENOVATE_MERGE_OWNER != 'cluster' &&
+          !contains(github.event.pull_request.labels.*.name, 'manual-review')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -331,8 +328,7 @@ jobs:
     needs: trivy-gate
     if: >-
       needs.trivy-gate.outputs.security_clear == 'true' &&
-      github.base_ref == 'ops/talos_linux' &&
-      contains(fromJSON('[1365, 1401]'), github.event.pull_request.number)
+      github.base_ref == 'ops/talos_linux'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -345,7 +341,16 @@ jobs:
         with:
           ref: ${{ needs.trivy-gate.outputs.scanned_base }}
           persist-credentials: false
+      # The diff decides, not a list of PR numbers: scripts/ci/renovate_workload_policy.py
+      # is the same rule the cluster maintainer applies before it merges.
+      - name: Check that the diff is an approved workload update
+        id: profile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 -m scripts.ci.renovate_workload_eligible --pr "$PR"
       - name: Require CI for the exact approved workload revision
+        if: steps.profile.outputs.eligible == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}

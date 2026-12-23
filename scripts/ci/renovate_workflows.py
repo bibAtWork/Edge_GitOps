@@ -9,6 +9,7 @@ INFRASTRUCTURE = "cluster/base/infrastructure"
 WORKLOAD_PROFILES = {
     "external-dns": frozenset({f"{INFRASTRUCTURE}/08-external-dns/helmrelease.yaml"}),
     "aws-cli": frozenset({f"{INFRASTRUCTURE}/01-seaweedfs/bucket-init-job.yaml"}),
+    "local-path": frozenset({f"{INFRASTRUCTURE}/00-local-path-provisioner/local-path-provisioner.yaml"}),
     "keycloak": frozenset({f"{INFRASTRUCTURE}/26-keycloak/config-cli-job.yaml"}),
     "node-exporter": frozenset({f"{INFRASTRUCTURE}/35-node-exporter/helmrelease.yaml"}),
     "zot": frozenset({f"{INFRASTRUCTURE}/12-zot/operator/helmrelease.yaml"}),

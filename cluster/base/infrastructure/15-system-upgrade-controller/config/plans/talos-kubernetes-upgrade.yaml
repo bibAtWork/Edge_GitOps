@@ -133,6 +133,7 @@ spec:
   # the only fact this checks.
   nodeSelector:
     matchLabels:
+      talos.homelab/storage-cutover-ready: "true"
       node-role.kubernetes.io/control-plane: ""
       talos.homelab/upgrade-ready: "true"
       talos.homelab/talos-version-ready: "true"

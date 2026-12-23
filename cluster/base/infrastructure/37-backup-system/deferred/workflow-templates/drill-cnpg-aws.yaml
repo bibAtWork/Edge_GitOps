@@ -1,0 +1,402 @@
+# Route C for any CNPG database: restore its newest offsite recovery point into
+# a scratch cluster.
+#
+# restic (AWS) -> the barman archive staged into the AWS vault itself
+# (restore-drill/<scratch>/) -> a scratch CNPG cluster recovering from there
+# (ObjectStore restore-aws) -> the policy's restore-checks for the dataset.
+#
+# The one input is the dataset's name in the recovery policy; application,
+# namespace and cluster come from its row. Image and extensions come from the
+# source Cluster (cnpg-dataset's recover-scratch-cluster), so the same drill
+# holds after a PostgreSQL major upgrade.
+#
+# Submitted by hand with docs/runbooks/recovery/drill-cnpg-aws.yaml, for
+# instance before a major upgrade. drill-keycloak-aws and drill-filer-aws call
+# it on a schedule and record the evidence.
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: drill-cnpg-aws
+  namespace: backup-system
+spec:
+  entrypoint: main
+  onExit: exit
+  podGC:
+    strategy: OnPodSuccess
+    deleteDelayDuration: 30m
+  volumes:
+    - name: tmp
+      emptyDir: {}
+    - name: policy
+      configMap:
+        name: recovery-policy
+  templates:
+    - name: main
+      steps:
+        - - name: restore
+            template: restore
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{workflow.parameters.dataset}}"
+
+    - name: exit
+      steps:
+        - - name: cleanup
+            template: cleanup
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{workflow.parameters.dataset}}"
+
+    - name: restore
+      inputs:
+        parameters:
+          - name: dataset
+      outputs:
+        parameters:
+          - name: recovered-at
+            valueFrom:
+              parameter: "{{steps.find.outputs.parameters.taken}}"
+      steps:
+        - - name: find
+            template: find
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{inputs.parameters.dataset}}"
+        - - name: stage
+            template: stage
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{inputs.parameters.dataset}}"
+                - name: cluster
+                  value: "{{steps.find.outputs.parameters.cluster}}"
+                - name: rp
+                  value: "{{steps.find.outputs.parameters.rp}}"
+        - - name: recover
+            templateRef:
+              name: cnpg-dataset
+              template: recover-scratch-cluster
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{inputs.parameters.dataset}}"
+                - name: namespace
+                  value: "{{steps.find.outputs.parameters.namespace}}"
+                - name: cluster
+                  value: "{{steps.find.outputs.parameters.cluster}}"
+                - name: backup-id
+                  value: "{{steps.stage.outputs.parameters.backup-id}}"
+                - name: scratch
+                  value: "drill-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+                - name: object-store
+                  value: restore-aws
+        - - name: checks
+            templateRef:
+              name: cnpg-dataset
+              template: restore-checks
+            arguments:
+              parameters:
+                - name: dataset
+                  value: "{{inputs.parameters.dataset}}"
+                - name: database
+                  value: "{{steps.recover.outputs.parameters.database}}"
+                - name: scratch
+                  value: "drill-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+
+    - name: find
+      inputs:
+        parameters:
+          - name: dataset
+      outputs:
+        parameters:
+          - name: namespace
+            valueFrom:
+              path: /tmp/namespace
+          - name: cluster
+            valueFrom:
+              path: /tmp/cluster
+          - name: rp
+            valueFrom:
+              path: /tmp/rp
+          - name: taken
+            valueFrom:
+              path: /tmp/taken
+      container:
+        image: docker.io/rclone/rclone:1.76.1
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            set -eu
+            DS="{{inputs.parameters.dataset}}"
+            sed 's/#.*//' /policy/datasets | awk -v ds="$DS" '$1 == ds && $3 == "cnpg" { print $2, $4 }' > /tmp/row
+            read -r APP SOURCE < /tmp/row || { echo "$DS is not a cnpg dataset in the policy"; exit 1; }
+            SOURCE="${SOURCE#cnpg:}"
+            echo "${SOURCE%%/*}" > /tmp/namespace
+            echo "${SOURCE#*/}" > /tmp/cluster
+            BEST=""; BT=0
+            for F in $(rclone lsf "aws:$AWS_BUCKET/recovery-points/$APP/" --files-only --include "*.json"); do
+              rclone cat "aws:$AWS_BUCKET/recovery-points/$APP/$F" > /tmp/r.json
+              grep -q '"recorded":[0-9]*,"state":"VALIDATED"' /tmp/r.json || continue
+              grep -q '"remote":{"state":"REMOTE_VERIFIED"' /tmp/r.json || continue
+              T="$(grep -o '"taken":[0-9]*' /tmp/r.json | cut -d: -f2)"
+              [ "$T" -gt "$BT" ] && { BT=$T; BEST="${F%.json}"; }
+            done
+            [ -n "$BEST" ] || { echo "no REMOTE_VERIFIED point for $APP in AWS"; exit 1; }
+            echo "$BEST" > /tmp/rp
+            echo "$BT" > /tmp/taken
+            echo "newest REMOTE_VERIFIED point of $APP in AWS: $BEST (taken $(date -u -d @"$BT" +%FT%TZ))"
+        env: &aws-rclone
+          - name: HOME
+            value: /tmp
+          - name: RCLONE_CONFIG_AWS_TYPE
+            value: s3
+          - name: RCLONE_CONFIG_AWS_PROVIDER
+            value: AWS
+          - name: RCLONE_CONFIG_AWS_NO_CHECK_BUCKET
+            value: "true"
+          - name: RCLONE_CONFIG_AWS_REGION
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-promoter
+                key: AWS_DEFAULT_REGION
+          - name: RCLONE_CONFIG_AWS_ACCESS_KEY_ID
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-promoter
+                key: AWS_ACCESS_KEY_ID
+          - name: RCLONE_CONFIG_AWS_SECRET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-promoter
+                key: AWS_SECRET_ACCESS_KEY
+          - name: AWS_BUCKET
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-promoter
+                key: AWS_BUCKET
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: policy
+            mountPath: /policy
+            readOnly: true
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+
+    # restic restore from AWS, then the barman archive into the AWS vault under
+    # restore-drill/<scratch>/, where the scratch cluster's recovery reads it.
+    # The snapshot files the archive under the cluster's name (cnpg-dataset's
+    # stage), whatever server name the archive itself used.
+    - name: stage
+      inputs:
+        parameters:
+          - name: dataset
+          - name: cluster
+          - name: rp
+      outputs:
+        parameters:
+          - name: backup-id
+            valueFrom:
+              path: /tmp/backup-id
+      volumes:
+        - name: restore
+          emptyDir:
+            sizeLimit: 20Gi
+      initContainers:
+        - name: restore
+          image: docker.io/restic/restic:0.20.0
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              DS="{{inputs.parameters.dataset}}"
+              CL="{{inputs.parameters.cluster}}"
+              RP="{{inputs.parameters.rp}}"
+              R="restic -r $RESTIC_REPOSITORY_AWS"
+              $R snapshots --json --no-lock --tag "rp=$RP" --host "$DS" > /tmp/s.json
+              ID="$(grep -oE '"id":"[0-9a-f]{64}"' /tmp/s.json | tail -n 1 | cut -d'"' -f4)"
+              [ -n "$ID" ] || { echo "no $DS snapshot tagged rp=$RP in AWS"; exit 1; }
+              echo "AWS snapshot $ID (tagged rp=$RP)"
+              $R restore "$ID" --target /restore --verify --no-lock
+              [ -d "/restore/$CL/base" ] && [ -d "/restore/$CL/wals" ] || { echo "the snapshot holds no barman archive for $CL"; exit 1; }
+          envFrom:
+            - secretRef:
+                name: recovery-aws-promoter
+          env:
+            - name: HOME
+              value: /tmp
+            - name: RESTIC_CACHE_DIR
+              value: /tmp/cache
+            - name: RESTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: restic-local
+                  key: RESTIC_PASSWORD
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: restore
+              mountPath: /restore
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      container:
+        image: docker.io/rclone/rclone:1.76.1
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            set -eu
+            CL="{{inputs.parameters.cluster}}"
+            S="drill-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+            BID="$(ls "/restore/$CL/base" | head -n 1)"
+            [ -n "$BID" ] || { echo "no base backup in the restored archive"; exit 1; }
+            rclone copy "/restore/$CL" "aws:$AWS_BUCKET/restore-drill/$S"
+            echo "$BID" > /tmp/backup-id
+            echo "staged base backup $BID as restore-drill/$S in AWS: $(rclone lsf -R --files-only "aws:$AWS_BUCKET/restore-drill/$S" | wc -l) files"
+        env: *aws-rclone
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+          - name: restore
+            mountPath: /restore
+            readOnly: true
+        resources:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+          limits:
+            memory: 512Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+
+    - name: cleanup
+      inputs:
+        parameters:
+          - name: dataset
+      steps:
+        - - name: cluster
+            template: delete-cluster
+            arguments:
+              parameters:
+                - name: scratch
+                  value: "drill-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+          - name: aws-prefix
+            template: purge-aws-prefix
+            arguments:
+              parameters:
+                - name: scratch
+                  value: "drill-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+
+    - name: delete-cluster
+      inputs:
+        parameters:
+          - name: scratch
+      container:
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
+        command: ["/bin/sh", "-c"]
+        args:
+          - kubectl delete clusters.postgresql.cnpg.io -n backup-system "{{inputs.parameters.scratch}}" --ignore-not-found --timeout=300s
+        env:
+          - name: HOME
+            value: /tmp
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+        resources:
+          requests:
+            cpu: 10m
+            memory: 64Mi
+          limits:
+            memory: 512Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL
+
+    # The staged archive, removed with the retention key: on this versioned,
+    # locked bucket that writes delete markers, and Lifecycle expires the rest.
+    - name: purge-aws-prefix
+      inputs:
+        parameters:
+          - name: scratch
+      container:
+        image: docker.io/rclone/rclone:1.76.1
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            set -u
+            S="{{inputs.parameters.scratch}}"
+            rclone purge "aws:$AWS_BUCKET/restore-drill/$S" 2>&1 | tail -2
+            echo "restore-drill/$S objects left: $(rclone lsf -R --files-only "aws:$AWS_BUCKET/restore-drill/$S" 2>/dev/null | wc -l)"
+        env:
+          - name: HOME
+            value: /tmp
+          - name: RCLONE_CONFIG_AWS_TYPE
+            value: s3
+          - name: RCLONE_CONFIG_AWS_PROVIDER
+            value: AWS
+          - name: RCLONE_CONFIG_AWS_NO_CHECK_BUCKET
+            value: "true"
+          - name: RCLONE_CONFIG_AWS_REGION
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-retention
+                key: AWS_DEFAULT_REGION
+          - name: RCLONE_CONFIG_AWS_ACCESS_KEY_ID
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-retention
+                key: AWS_ACCESS_KEY_ID
+          - name: RCLONE_CONFIG_AWS_SECRET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-retention
+                key: AWS_SECRET_ACCESS_KEY
+          - name: AWS_BUCKET
+            valueFrom:
+              secretKeyRef:
+                name: recovery-aws-retention
+                key: AWS_BUCKET
+        volumeMounts:
+          - name: tmp
+            mountPath: /tmp
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+              - ALL

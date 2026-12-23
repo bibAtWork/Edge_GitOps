@@ -1,0 +1,13 @@
+# Cutover step 3: the one shared volume. Must match the machine configuration in
+# cluster/overlays/1-node/talos-machineconfigs/controlplane.yaml.
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: longhorn0
+provisioning:
+  diskSelector:
+    match: disk.transport == "nvme" && !system_disk
+  minSize: 450GiB
+  maxSize: 470GiB
+  grow: false
+filesystem:
+  type: xfs

@@ -12,4 +12,7 @@ configMapGenerator:
       - approved_rollout.py
       - node_exporter.py
       - ci_retries.py
+      - rollout_guard.py
+      - apps.json
       - renovate_workflows.py=../../../../scripts/ci/renovate_workflows.py
+      - renovate_workload_policy.py=../../../../scripts/ci/renovate_workload_policy.py

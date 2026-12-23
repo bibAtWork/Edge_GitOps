@@ -11,7 +11,7 @@ spec:
       # Keep chart and application versions explicit. Renovate proposes each
       # update as a reviewable PR; a chart bump must not silently change the
       # server and machine-learning images.
-      version: 0.13.4
+      version: 0.14.0
       sourceRef:
         kind: HelmRepository
         name: immich
@@ -38,7 +38,7 @@ spec:
             # VectorChord's CNPG image is pinned independently; changing it
             # requires an extension update and search-index rebuild.
             image:
-              tag: v3.4.2
+              tag: v3.4.3
             env:
               # The CloudNativePG cluster (postgres-cluster.yaml), since the
               # migration of 2026-09-13.

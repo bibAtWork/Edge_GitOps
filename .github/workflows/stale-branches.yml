@@ -1,0 +1,23 @@
+name: Stale branches
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ops/talos_linux
+          fetch-depth: 0
+      - run: python3 scripts/ci/stale_branches.py
+        env:
+          GH_TOKEN: ${{ github.token }}

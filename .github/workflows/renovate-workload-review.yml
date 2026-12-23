@@ -12,6 +12,7 @@ on:
       - scripts/ci/helm_artifacts.py
       - scripts/ci/tests/test_renovate_workload_review.py
       - cluster/base/applications/lakehouse/dagster.yaml
+      - cluster/base/infrastructure/00-local-path-provisioner/local-path-provisioner.yaml
       - cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml
       - cluster/base/infrastructure/03-otel-collector/daemonset.yaml
       - cluster/base/infrastructure/03-otel-collector/gateway-deployment.yaml
@@ -52,7 +53,7 @@ jobs:
           }
           echo "name=$profile" >> "$GITHUB_OUTPUT"
       - uses: helm/kind-action@v1.15.2
-        if: steps.profile.outputs.name == 'external-dns'
+        if: steps.profile.outputs.name == 'external-dns' || steps.profile.outputs.name == 'local-path'
         with:
           cluster_name: renovate-review
       - name: Run the workload preflight

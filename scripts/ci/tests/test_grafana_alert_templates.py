@@ -55,5 +55,23 @@ class GrafanaDashboardProvisioning(unittest.TestCase):
             self.assertTrue(generated_maps[name]["options"]["disableNameSuffixHash"])
 
 
+class GrafanaListingNotifications(unittest.TestCase):
+    def test_listing_routes_require_complete_payloads_and_preserve_state_on_errors(self):
+        groups = grafana_alert_groups()
+        listing = next(group for group in groups if group["name"] == "Listing Notifications")
+        required = {
+            "screener-new-postcode-listing": ('batch_id!=""', 'listing_count=~"[1-9][0-9]*"', 'digest!=""'),
+            "screener-weekly-top10": ('report_date!=""', 'digest!=""'),
+        }
+        self.assertEqual({rule["uid"] for rule in listing["rules"]}, required.keys())
+        for rule in listing["rules"]:
+            with self.subTest(rule=rule["uid"]):
+                self.assertEqual(rule["noDataState"], "OK")
+                self.assertEqual(rule["execErrState"], "KeepLast")
+                expr = next(query["model"]["expr"] for query in rule["data"] if query["refId"] == "A")
+                for matcher in required[rule["uid"]]:
+                    self.assertIn(matcher, expr)
+
+
 if __name__ == "__main__":
     unittest.main()

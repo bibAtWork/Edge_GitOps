@@ -136,3 +136,174 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: seaweedfs
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    resourceNames: [seaweedfs-bucket-init]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: seaweedfs
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: local-path-storage
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    resourceNames: [local-path-provisioner]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    resourceNames: [local-path-canary]
+    verbs: [get]
+  # A list cannot be limited by name. The namespace holds only the canary's Jobs.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-rollout-reader
+  namespace: local-path-storage
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-rollout-reader
+---
+# The canary's volume is deleted after the Job that created it. Seeing that deletion is the
+# proof that the provisioner's delete path works, and volumes are cluster-scoped. Read-only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: renovate-maintainer-volume-reader
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: renovate-maintainer-volume-reader
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: renovate-maintainer-volume-reader
+---
+# The cluster-wide health reading before and after a merge (rollout_guard.HEALTH). Get and list
+# only, and no Secrets or ConfigMaps.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: renovate-maintainer-health-reader
+rules:
+  - apiGroups: [kustomize.toolkit.fluxcd.io]
+    resources: [kustomizations]
+    verbs: [list]
+  - apiGroups: [helm.toolkit.fluxcd.io]
+    resources: [helmreleases]
+    verbs: [list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [list]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: renovate-maintainer-health-reader
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: renovate-maintainer-health-reader
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-health-reader
+  namespace: longhorn-system
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [volumes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-health-reader
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-health-reader
+---
+# The proof that this night's recovery points exist, before data or network components merge.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: renovate-maintainer-recovery-reader
+  namespace: backup-system
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [workflows]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [recovery-policy]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: renovate-maintainer-recovery-reader
+  namespace: backup-system
+subjects:
+  - kind: ServiceAccount
+    name: rollout-reader
+    namespace: cluster-maintainer
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: renovate-maintainer-recovery-reader

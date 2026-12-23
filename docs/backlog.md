@@ -96,6 +96,30 @@ deferral, not a missing step in the existing promotion contract.
 
 ## Efficiency
 
+### Verify recovery I/O after throttling
+
+**Open.** During the 2026-12-06 recovery window, node disk utilization reached
+78% over five minutes, and etcd WAL fsync p99 reached 1.46 seconds during the
+screener database backup. Around 02:00 UTC, after the backups, p99 was 15 ms.
+
+Review three consecutive scheduled recovery and promotion cycles after rollout,
+and the next natural catch-up run. Compare disk utilization and read/write
+throughput, etcd WAL fsync p99, API readiness, and the duration of each recovery
+step. Confirm that all recovery points and offsite copies meet their existing
+freshness targets, including the screener's compressed-archive restore test.
+
+Compare bytes uploaded by Barman, materialized by staging and restore, and added
+to Restic. If I/O remains high, investigate removing redundant staging. Rank
+log producers by ingested bytes and classify repeated messages before changing
+logging. The 2026-12-06 sample included about 145 MiB of Trivy scan-job message
+bodies in 24 hours. Separate scanner diagnostics from report content and
+preserve the reports and failure evidence.
+Use the results to decide whether to proceed with the NVMe cutover.
+
+**Complete when:** etcd WAL fsync p99 stays below the existing 500 ms threshold
+through recovery, the API stays ready, and local and offsite recovery remain
+fresh. Record any follow-up changes and their measured results.
+
 ### Measure and rightsize individual workloads
 
 **Open.** The Resource efficiency dashboard and

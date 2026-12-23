@@ -40,13 +40,24 @@ class InfraAlertTests(unittest.TestCase):
                               "annotations": {"description": "must-not-copy"}}]}
         alert = next(iter(apply_notification({}, notice, 100).values()))
         with patch("infra_context.metric_query", side_effect=[{"gold_published_at_alert": 10},
-                                                              {"gold_published_now": 200}]) as query:
+                                                              {"gold_published_now": 200}, {"daemon_oom_at": 95}]) as query:
             packet = collect(alert)
+        self.assertEqual(packet["daemon_oom_at"], 95)
         self.assertEqual(packet["namespace"], "lakehouse")
         self.assertEqual(packet["gold_publication"], {"threshold_hours": 26,
                          "last_published_at_alert": 10, "last_published_now": 200})
         self.assertEqual(query.call_args_list[0].args[1], 100)
         self.assertNotIn("must-not-copy", json.dumps(packet))
+
+    def test_repeated_paperless_alert_has_one_bounded_packet(self):
+        notice = {"alerts": [{"status": "firing", "fingerprint": "one",
+                              "labels": {"alertname": "PaperlessUnavailable"}}]}
+        state = apply_notification(apply_notification({}, notice, 100), notice, 110)
+        self.assertEqual(len(state), 1)
+        with patch("infra_context.metric_query", return_value={"failed_probes": 12}), \
+                patch("infra_context.rejected_hosts", return_value=15):
+            packet = collect(next(iter(state.values())))
+        self.assertEqual(packet["paperless_30m"], {"failed_probes": 12, "disallowed_host": 15})
 
     def test_one_incident_per_firing_episode(self):
         signal = [{"key": "LonghornDiskNotReady:disk-a",
@@ -79,6 +90,74 @@ class InfraAlertTests(unittest.TestCase):
             path_type.return_value.read_text.return_value = json.dumps(packet)
             self.assertEqual(validate_packet("packet.json", packet["incident_id"]), packet)
         self.assertIs(packet_validator(packet["incident_id"]), validate_packet)
+
+
+class InfraVerificationTests(unittest.TestCase):
+    def test_unreadable_alert_store_is_not_an_empty_one(self):
+        import tempfile
+        from pathlib import Path as P
+        import alert_webhook
+        with tempfile.TemporaryDirectory() as tmp:
+            store = P(tmp) / "alerts.json"
+            with patch.object(alert_webhook, "STATE", store):
+                self.assertEqual(alert_webhook.read_state(strict=True), {})
+                store.write_text("{not json")
+                self.assertEqual(alert_webhook.read_state(), {})
+                with self.assertRaises(ValueError):
+                    alert_webhook.read_state(strict=True)
+
+    def test_active_keys_ignore_episode_and_screener_alerts(self):
+        from infra_gate import active_signal_keys
+        firing = {
+            "RecoveryPointStale:a": {"alertname": "RecoveryPointStale", "application": "immich",
+                                     "dataset": "db", "fingerprint": "a", "starts_at": 1},
+            "RecoveryPointStale:b": {"alertname": "RecoveryPointStale", "application": "immich",
+                                     "dataset": "db", "fingerprint": "b", "starts_at": 2},
+            "RealEstateScreenerUnavailable": {"alertname": "RealEstateScreenerUnavailable"},
+        }
+        self.assertEqual(active_signal_keys(firing), {"RecoveryPointStale:immich:db"})
+
+    def test_blind_gate_does_not_advance_recovery(self):
+        import tempfile
+        from pathlib import Path as P
+        import infra_gate
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("infra_gate.read_state", side_effect=ValueError("corrupt")), \
+                patch("infra_gate.observe") as observed, \
+                patch("infra_gate.STATE", P(tmp) / "state.json"), \
+                patch("infra_gate.STATUS", P(tmp) / "status.json"):
+            infra_gate.main()
+            self.assertIn("last_success", json.loads((P(tmp) / "status.json").read_text()))
+        observed.assert_not_called()
+
+    def test_readable_gate_observes_firing_alerts(self):
+        import tempfile
+        from pathlib import Path as P
+        import infra_gate
+        alert = {"alertname": "LonghornDiskNotReady", "application": "", "dataset": "",
+                 "fingerprint": "f", "updated_at": 1000}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("infra_gate.read_state", return_value={"LonghornDiskNotReady:f": alert}), \
+                patch("infra_gate.time.time", return_value=1000), \
+                patch("infra_gate.build_signals", return_value=[]), \
+                patch("infra_gate.observe") as observed, \
+                patch("infra_gate.STATE", P(tmp) / "state.json"), \
+                patch("infra_gate.STATUS", P(tmp) / "status.json"):
+            infra_gate.main()
+        observed.assert_called_once_with({"LonghornDiskNotReady::"}, kind="infra", now=1000)
+
+    def test_prior_causes_merge_all_affected_targets(self):
+        from infra_gate import prior_causes
+        packet = {"alert": {"alertname": "RecoveryPointStale", "application": "immich", "dataset": "db"},
+                  "affected_alerts": [{"alert": {"alertname": "RecoveryPointStale", "application": "immich",
+                                                 "dataset": d}} for d in ("db", "library")]}
+        found = {"RecoveryPointStale:immich:db": [{"incident_id": "infra-20261101T000000Z-00000001"}],
+                 "RecoveryPointStale:immich:library": [{"incident_id": "infra-20261101T000000Z-00000001"},
+                                                       {"incident_id": "infra-20261102T000000Z-00000002"}]}
+        with patch("infra_gate.verified_prior_causes", side_effect=lambda key, kind: found[key]):
+            causes = prior_causes(packet)
+        self.assertEqual([c["incident_id"] for c in causes],
+                         ["infra-20261102T000000Z-00000002", "infra-20261101T000000Z-00000001"])
 
 
 if __name__ == "__main__":

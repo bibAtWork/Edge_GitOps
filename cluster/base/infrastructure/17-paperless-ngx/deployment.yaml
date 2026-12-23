@@ -32,7 +32,7 @@ spec:
       # standalone Job (no external DB to stand up a separate connection to).
       initContainers:
         - name: ensure-rbac-groups
-          image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+          image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
           command: ["/bin/sh", "-c", "python3 manage.py shell < /scripts/ensure_groups.py"]
           env:
             - name: PAPERLESS_REDIS
@@ -55,7 +55,7 @@ spec:
               readOnly: true
       containers:
         - name: paperless-ngx
-          image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+          image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
           ports:
             - name: http
               containerPort: 8000
@@ -183,6 +183,9 @@ spec:
             httpGet:
               path: /
               port: http
+              httpHeaders:
+                - name: Host
+                  value: paperless.homelab.data-harness.org
             initialDelaySeconds: 60
             failureThreshold: 10
             periodSeconds: 30
@@ -190,6 +193,9 @@ spec:
             httpGet:
               path: /
               port: http
+              httpHeaders:
+                - name: Host
+                  value: paperless.homelab.data-harness.org
             initialDelaySeconds: 60
             periodSeconds: 10
           volumeMounts:
@@ -208,7 +214,7 @@ spec:
         # alert. Keeping this reader in the application pod avoids a second
         # pod contending for the ReadWriteOnce claim.
         - name: consume-monitor
-          image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+          image: ghcr.io/paperless-ngx/paperless-ngx:3.6.3
           command: ["python3", "/monitor/monitor.py"]
           env:
             - name: PYTHONDONTWRITEBYTECODE

@@ -1,4 +1,4 @@
-"""Version review rules match Renovate for critical and application updates."""
+"""The gate holds major version steps for a person and lets everything below them merge."""
 
 import importlib.util
 import json
@@ -35,25 +35,45 @@ class CriticalPatchPolicyTests(unittest.TestCase):
             self.assertFalse(any(pattern.search(path) for pattern in self.patterns))
             self.assertTrue(any(pattern.search(path) for pattern in GATE.major_only_file_patterns()))
 
-    def test_critical_chart_minor_requires_review_even_without_label(self):
+    def test_only_a_critical_chart_major_requires_review_without_the_label(self):
         file = "cluster/base/infrastructure/01-seaweedfs/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "seaweedfs"},
                   "spec": {"chart": {"spec": {"version": "4.48.0"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "seaweedfs"},
                  "spec": {"chart": {"spec": {"version": "4.51.0"}}}}
-        self.assertEqual(len(self.changes(file, before, after)), 1)
-        after["spec"]["chart"]["spec"]["version"] = "4.48.1"
         self.assertEqual(self.changes(file, before, after), [])
+        after["spec"]["chart"]["spec"]["version"] = "5.0.0"
+        self.assertEqual(len(self.changes(file, before, after)), 1)
+        # A step back is not an update at any size.
+        after["spec"]["chart"]["spec"]["version"] = "4.47.0"
+        self.assertEqual(len(self.changes(file, before, after)), 1)
 
-    def test_critical_image_minor_requires_review(self):
+    def test_only_a_critical_image_major_requires_review(self):
         file = "cluster/base/infrastructure/05-cilium/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "cilium"},
                   "spec": {"values": {"image": {"tag": "v1.20.4"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "cilium"},
                  "spec": {"values": {"image": {"tag": "v1.21.0"}}}}
-        self.assertEqual(len(self.changes(file, before, after)), 1)
-        after["spec"]["values"]["image"]["tag"] = "v1.20.5"
         self.assertEqual(self.changes(file, before, after), [])
+        after["spec"]["values"]["image"]["tag"] = "v2.0.0"
+        self.assertEqual(len(self.changes(file, before, after)), 1)
+
+    def test_a_newer_rebuild_of_a_release_tag_is_a_patch_step(self):
+        file = "cluster/base/infrastructure/32-longhorn/helmrelease.yaml"
+        tag = lambda value: {"kind": "HelmRelease", "metadata": {"name": "longhorn"},
+                             "spec": {"values": {"image": {"csi": {"attacher": {"tag": value}}}}}}
+        old = "v4.13.1-20261126"
+        self.assertEqual(self.changes(file, tag(old), tag("v4.13.1-20261210")), [])
+        # The plain release tag is the oldest build of its release.
+        self.assertEqual(self.changes(file, tag("v4.13.1"), tag("v4.13.1-20261210")), [])
+        self.assertEqual(self.changes(file, tag(old), tag("v4.13.2-20260101")), [])
+        # A rebuild that goes back, or a step to another major, still needs review.
+        self.assertEqual(len(self.changes(file, tag("v4.13.1-20261210"), tag(old))), 1)
+        self.assertEqual(self.changes(file, tag(old), tag("v4.14.0-20261210")), [])
+        self.assertEqual(len(self.changes(file, tag(old), tag("v5.0.0-20261210"))), 1)
+        # A tag that merely resembles a rebuild is not one.
+        self.assertEqual(len(self.changes(file, tag("v4.13.1-rc1"), tag("v5.0.0-rc1"))), 1)
+        self.assertEqual(self.changes(file, tag("v4.13.1-rc1"), tag("v4.13.1-rc1")), [])
 
     def test_postgresql_two_part_maintenance_release_is_patch(self):
         file = "cluster/base/applications/lakehouse/deferred/postgres.yaml"
@@ -65,31 +85,41 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         self.assertEqual(self.changes(file, before, after), [])
         after["spec"]["imageName"] = image.replace("16.15", "17.0")
         self.assertEqual(len(self.changes(file, before, after)), 1)
+        # A new digest of the same release is not a major step.
         after["spec"]["imageName"] = image + "@sha256:new"
-        self.assertEqual(len(self.changes(file, before, after)), 1)
+        self.assertEqual(self.changes(file, before, after), [])
+        # Releases are read on the newer Debian too.
+        trixie = "ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie"
+        before["spec"]["imageName"] = trixie + "@sha256:old"
+        after["spec"]["imageName"] = trixie.replace("18.6", "18.7") + "@sha256:new"
+        self.assertEqual(self.changes(file, before, after), [])
 
-    def test_admin_talos_minor_requires_review(self):
+    def test_only_an_admin_talos_major_requires_review(self):
         file = "bootstrap/ansible/group_vars/all.yml"
         before = {"talosctl_version": "1.14.4"}
         after = {"talosctl_version": "1.15.0"}
-        self.assertEqual(len(self.changes(file, before, after)), 1)
-        after["talosctl_version"] = "1.14.5"
         self.assertEqual(self.changes(file, before, after), [])
+        after["talosctl_version"] = "2.0.0"
+        self.assertEqual(len(self.changes(file, before, after)), 1)
 
-    def test_alerting_grafana_minor_requires_review(self):
+    def test_only_an_alerting_grafana_major_requires_review(self):
         file = "cluster/base/infrastructure/04-grafana/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "grafana"},
                   "spec": {"chart": {"spec": {"version": "10.2.0"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "grafana"},
                  "spec": {"chart": {"spec": {"version": "10.3.0"}}}}
+        self.assertEqual(self.changes(file, before, after), [])
+        after["spec"]["chart"]["spec"]["version"] = "11.0.0"
         self.assertEqual(len(self.changes(file, before, after)), 1)
 
-    def test_resource_metrics_minor_requires_review(self):
+    def test_only_a_resource_metrics_major_requires_review(self):
         file = "cluster/base/infrastructure/29-metrics-server/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "metrics-server"},
                   "spec": {"values": {"image": {"tag": "v0.8.1"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "metrics-server"},
                  "spec": {"values": {"image": {"tag": "v0.9.1"}}}}
+        self.assertEqual(self.changes(file, before, after), [])
+        after["spec"]["values"]["image"]["tag"] = "v1.0.0"
         self.assertEqual(len(self.changes(file, before, after)), 1)
 
     def test_immich_chart_and_app_minor_allowed_but_major_requires_review(self):
@@ -132,10 +162,10 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         after["spec"]["template"]["spec"]["containers"][0]["image"] = "ghcr.io/paperless-ngx/paperless-ngx:4.0.0"
         self.assertEqual(len(self.changes(file, before, after)), 1)
 
-    def test_gate_refuses_critical_minor_before_manual_label_arrives(self):
+    def test_gate_refuses_a_critical_major_before_its_label_arrives(self):
         change = {"file": "cluster/base/infrastructure/01-seaweedfs/helmrelease.yaml",
                   "path": "HelmRelease/seaweedfs.spec.chart.spec.version",
-                  "old": "4.48.0", "new": "4.51.0"}
+                  "old": "4.48.0", "new": "5.0.0"}
         verdict = GATE.evaluate({"critical_changes": [change]}, "unused", "unused",
                                 ["minor-update"])
         self.assertFalse(verdict["merge"])
@@ -169,14 +199,17 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         self.assertFalse(verdict["security_clear"])
         self.assertIn("CVE posture worsens (8.0 -> 8.8)", str(verdict))
 
-    def test_security_evidence_can_pass_for_a_reviewed_non_regressing_update(self):
+    def test_a_critical_component_merges_below_a_major_and_never_at_one(self):
         pair = {"old": "example.org/team/image:1.2.3", "new": "example.org/team/image:1.3.0",
                 "kind": "static", "path": "Deployment/demo"}
         with patch.object(GATE, "scan_image", return_value=8.8), \
                 patch.object(GATE, "better_candidate", return_value=(True, "no better tag")):
             verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update", "manual-review"])
+            major = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["security", "major-update"])
         self.assertTrue(verdict["security_clear"])
-        self.assertFalse(verdict["merge"])
+        self.assertTrue(verdict["merge"])
+        self.assertFalse(major["merge"])
+        self.assertIn("a major version needs a person", major["blockers"][0])
 
     def test_vectorchord_image_gate_orders_minor_and_blocks_major(self):
         old = "ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1"

@@ -2,8 +2,8 @@
 
 The pilot reports Renovate PR eligibility and checks a merged PR against the
 exact Flux revision and the expected Deployment images. It shares the existing
-major and manual review exclusions. Trivy and GitHub branch protection still
-own the merge decision. The pilot makes read-only GitHub and Kubernetes calls.
+major-version and rollout-regression exclusions. Trivy and GitHub branch protection still
+own the attestation. The pilot makes read-only GitHub and Kubernetes calls.
 
 The Trivy merge job waits for applicable pull-request workflows to finish
 successfully for the exact PR head. When GitHub Actions owns merges, it can
@@ -70,14 +70,50 @@ to a draft item per PR, including the reviewed revisions and merge commit.
 Project editors can edit draft items. The GitHub PR timeline and Actions history
 retain independent evidence of merges.
 
-The pilot can merge Renovate coverage npm updates, version-only updates to
+### What merges
+
+With `MAINTAINER_SCOPE=non-major` (set on the CronJob) the worker merges every Renovate
+update that is not a major version, one at a time. It needs the CI and image-gate
+attestation for the exact head and base, a clean merge state, and a cluster in which every
+Flux Kustomization and HelmRelease, Deployment, StatefulSet, DaemonSet, CloudNativePG
+cluster, Longhorn volume and node is healthy. After the merge the same must hold again, at
+the merged revision, for two minutes in a row.
+
+| Component | When | If the cluster does not recover |
+| --- | --- | --- |
+| Cilium | 01:00-02:40 UTC | reverted |
+| Longhorn, CloudNativePG, PostgreSQL images | 01:00-02:40 UTC, after that night's recovery points | held, not reverted |
+| Immich, Paperless, Keycloak | any time | held, not reverted: a newer version may have migrated data |
+| everything else | any time | reverted |
+| only `.github/` or `bootstrap/` files | any time | nothing runs in the cluster, so nothing is checked |
+
+While a `strict-local` Longhorn volume still exists, the data and network components wait:
+the one-off volume migration stops databases in the same window.
+
+A revert is a pull request restoring the exact parent tree, merged once its CI passes. A
+held update gets `rollout-regression`, and the unhealthy cluster blocks further merges until
+someone has looked. Waiting (for CI, the window or a healthy cluster) does not add
+`human-review`; that label means a person is needed. If a maintenance run stops a workload
+during verification, nothing is concluded and nothing reverted. A run cut off between merge
+and verdict is finished by the next one.
+
+The check sees crashes and workloads that are not ready. It does not see a function that is
+broken while its pods are ready, such as a login.
+
+To stop one update, add the `human-review` label to its PR. To go back to merging only the
+diffs with a check of their own, set `MAINTAINER_SCOPE` to `pilot`; the rules below then
+apply alone.
+
+### Checks of their own
+
+The worker can merge Renovate coverage npm updates, version-only updates to
 the OPA CLI used by the RBAC guardrail and matching version bumps in both
 Trivy CI installers, and same-major updates to the
 node-exporter Helm chart. It requires successful CI for the exact head
 and base, a clean GitHub merge state and a rebase onto that base. Coverage
 updates also require the image gate and npm audit when the lockfile changes.
 
-A `manual-review` label routes a PR to component-specific checks. For
+In pilot scope a `manual-review` label routes a PR to component-specific checks. For
 node-exporter, CI verifies that the PR changes only the chart version, then
 renders both versions with the repository values and pinned Kubernetes version.
 The two renders must produce the same DaemonSet, Service and ServiceAccount
@@ -88,9 +124,46 @@ version and the DaemonSet finished rolling with the same images. Flux Helm
 remediation handles failed upgrades. The worker reports a verification failure
 in its audit log. Reverting the Git change remains an operator action.
 
-Other components stay open with the outstanding verification requirement
+The pilot also merges workload image updates whose diff qualifies under
+`scripts/ci/renovate_workload_policy.py`. A diff qualifies when it touches
+exactly the files of one profile (today Dagster, the OTel collector, the S3
+bucket-init Job and the local-path provisioner) and changes only that
+profile's image: forward, within the same major and minor version (the
+bucket-init Job: the same major), on every image line of the profile. CI and the maintainer apply that
+one file, so the attestation never depends on a PR number. The worker then
+requires the isolated preflight, the CI and security attestation for the exact
+head and base, and a healthy baseline, and verifies after the merge that Flux
+applied the revision and every target runs the image the diff named. A minor
+or major bump, or any other edited line, stays in human review. OTel ships
+breaking changes in 0.x minors, so its usual releases are never eligible. A
+Renovate branch whose earlier merge regressed returns to a human.
+
+The local-path provisioner is verified by what it does, not by its pods. CI
+replaces the provisioner of an isolated cluster with the PR's manifests,
+creates a volume through the canary CronJob in `local-path-storage` and
+deletes it again; the volume must really disappear. The worker requires the
+canary to be passing before the merge. After the merge it waits for the
+Deployment to finish rolling out and then for a canary that began on the new
+pod: the Job must succeed and one of its volumes must have been created and
+deleted since. A failed canary after the rollout counts as a failed rollout.
+The worker reads the canary's Jobs and the cluster's PersistentVolumes and
+cannot create or delete anything. The provisioner's helper image
+(`config/helperPod.yaml`) is not part of the profile and stays with a human,
+and so does any change to the canary.
+
+Each merge moves the target branch, which leaves every other candidate behind with an
+attestation bound to the old base. Renovate rebases only on a conflict
+(`rebaseWhen: conflicted` in `renovate.json`; the worker depends on it), because rebasing
+every open PR after every merge restarts all of their CI and the queue never drains. The
+worker asks instead, by adding Renovate's `rebase` label to one stale PR at a time: after a
+merge, or at the end of a scan that merged nothing. It takes the one whose head commit is
+oldest, so every update gets its turn. It does not ask while a request is pending or while a
+rebased PR's checks are still running (for up to two hours). Audit mode never adds the
+label, and the audit trail records `rebase requested`.
+
+In pilot scope other components stay open with the outstanding verification requirement
 recorded in the audit. Major updates and rollout-regression holds prevent
-merges. The image gate withholds approval when the proposed image has a
+merges in either scope. The image gate withholds approval when the proposed image has a
 higher maximum HIGH or CRITICAL CVSS than the base image. A `cvss-high`
 label records remaining findings for review. An approval expires whenever
 the branch or PR moves.
@@ -144,6 +217,26 @@ Flux restored the previous chart. A moved base, unexpected tree, failed CI
 or ambiguous rollout stays with an operator. Renovate proposals on the
 same dependency branch stay in review while the prior regression label is
 present.
+
+A workload update follows the same recovery. When the verification after the
+merge fails, the worker holds the update (`rollout-regression`,
+`human-review`) and opens a revert PR that restores the exact parent tree. It
+pauses further merges while that PR is open, requires all applicable CI on the
+revert head, merges it and checks that the previous image runs again (for the
+provisioner: a canary that began after the revert's rollout). Only then does
+it record `rollout restored`. A later scheduled run skips the held update. A
+moved base, an unexpected tree, a failed CI or a revert that is not the exact
+inverse stays with an operator, who sees `revert needs operator review` in the
+audit log.
+
+There was no staged drill with a deliberately broken update: the guards above
+are what make the rollback safe, and the first real rollback is read in the
+audit log. A rollout that went wrong shows, in order, `merged (rollout
+pending)`, `rollout verification failed`, `revert PR #n opened` and, after the
+revert merges, `rollout restored`. To leave the merge of workload reverts to an
+operator again, set `WORKLOAD_REVERT_MERGE` in `maintainer.py` to `False`; the
+worker then opens the revert PR, pauses merges and records `revert open for
+operator decision`.
 
 1. Check that a scheduled audit run completes and reports a reason for each
    open Renovate PR.

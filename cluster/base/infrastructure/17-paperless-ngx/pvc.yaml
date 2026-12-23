@@ -13,7 +13,7 @@
 # the moment this cluster has more than one.
 #
 # On longhorn-db rather than longhorn: Retain reclaim, so a pruned or renamed
-# claim cannot take the database with it, and strict-local data locality, so
+# claim cannot take the database with it, and best-effort data locality, so
 # reads and writes stay on the node holding the replica.
 apiVersion: v1
 kind: PersistentVolumeClaim

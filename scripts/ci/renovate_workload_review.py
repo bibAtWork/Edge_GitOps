@@ -32,6 +32,8 @@ IMAGES = {
         ("Deployment", f"{OTEL}/gateway-deployment.yaml", ("otel-gateway",), "otel/opentelemetry-collector-contrib"),
     ),
     "aws-cli": (("Job", f"{INFRA}/01-seaweedfs/bucket-init-job.yaml", ("create-buckets",), "amazon/aws-cli"),),
+    "local-path": (("Deployment", f"{INFRA}/00-local-path-provisioner/local-path-provisioner.yaml",
+                    ("local-path-provisioner",), "docker.io/rancher/local-path-provisioner"),),
     "keycloak": (("CronJob", f"{INFRA}/26-keycloak/config-cli-job.yaml",
                   ("config-cli",), "docker.io/adorsys/keycloak-config-cli"),),
 }
@@ -49,15 +51,17 @@ def selected_image(profile, refs, repository):
         "dagster": r"@sha256:[a-f0-9]{64}",
         "keycloak": r"-\d+\.\d+\.\d+",
     }.get(profile, "")
-    pattern = re.compile(re.escape(repository) + r":(\d+\.\d+\.\d+)(" + suffix + ")")
+    # The provisioner tags releases `v0.0.39`; the prefix belongs to the reference, not the version.
+    prefix = {"local-path": "v"}.get(profile, "")
+    pattern = re.compile(re.escape(repository) + ":" + prefix + r"(\d+\.\d+\.\d+)(" + suffix + ")")
     old, new = (pattern.fullmatch(ref) for ref in refs)
     if not old or not new:
         raise ValueError("Unexpected image repository, version format or digest")
     before, after = version(old[1]), version(new[1])
     if before[0] != after[0] or after <= before:
         raise ValueError("Expected a forward same-major image update")
-    if profile == "dagster" and before[:2] != after[:2]:
-        raise ValueError("Dagster smoke tests cover patch releases")
+    if profile in {"dagster", "local-path"} and before[:2] != after[:2]:
+        raise ValueError(f"{profile} smoke tests cover patch releases")
     if profile == "keycloak" and old[2] != new[2]:
         raise ValueError("Keycloak target version changed")
     return new[0]
@@ -194,7 +198,7 @@ def main():
                 from scripts.ci.renovate_smoke import verify
 
                 subject = images_for_update(profile, read_at, args.base, args.head)
-                verify(profile, subject, args.base, read_at, temp)
+                verify(profile, subject, args.base, read_at, temp, head=args.head, context=args.kube_context)
     except subprocess.SubprocessError:
         print(f"Review held: {profile} test command failed or timed out")
         return 1

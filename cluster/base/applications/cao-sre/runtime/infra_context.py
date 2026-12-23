@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from alert_webhook import INFRA
@@ -18,6 +19,7 @@ TARGETS = {
         ("/api/v1/namespaces/platform-canary/pods?limit=30", "pods"))),
     "RecoveryPointStale": ("backup-system", ()),
     "RecoveryOffsiteStale": ("backup-system", ()),
+    "PaperlessUnavailable": ("paperless", ()),
     "LakehouseGoldStale": ("lakehouse", ()),
     "LonghornDiskNotReady": ("longhorn-system", (
         ("/apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes?limit=30", "nodes"),)),
@@ -52,6 +54,21 @@ def slim_status(kind, status):
     return {key: status.get(key) for key in ("phase", "succeeded", "failed",
                                             "active", "startTime", "completionTime",
                                             "startedAt", "finishedAt") if key in status}
+
+
+def rejected_hosts(receipts):
+    # Cilium allows only this exact aggregate. No raw log access.
+    url = ("http://vlsingle-vmstack-victoria-metrics-k8s-stack.monitoring.svc:9428"
+           "/select/logsql/query?query=_time%3A30m%20kubernetes_namespace_name%3Apaperless%20kubernetes_container_name%3Apaperless-ngx%20DisallowedHost%20%7C%20stats%20count%28%29%20as%20hits")
+    receipt = {"method": "GET", "target": "victorialogs:paperless_host_rejections", "status": None}
+    receipts.append(receipt)
+    try:
+        with urllib.request.urlopen(url, timeout=4) as response:
+            count = int(json.loads(response.read(256))["hits"])
+        receipt["status"] = 200
+        return count
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def collect(alert, archive=None):
@@ -95,6 +112,21 @@ def collect(alert, archive=None):
             "last_published_now": metric_query(series, observed_at, receipts,
                                                "gold_published_now").get("gold_published_now"),
         }
+        # Look back from the first stale sample, even after a replacement Pod.
+        at = started or observed_at
+        selector = 'namespace="lakehouse",pod=~"lakehouse-dagster-.*",container="daemon"'
+        expr = ('max(max_over_time((kube_pod_container_status_last_terminated_timestamp{'
+                + selector + '} and on(namespace,pod,container) '
+                'kube_pod_container_status_last_terminated_reason{' + selector
+                + ',reason="OOMKilled"} == 1)[48h:5m]))')
+        oom = metric_query(expr, at, receipts, "daemon_oom_at").get("daemon_oom_at")
+        packet["daemon_oom_at"] = oom if oom and at - 172800 <= oom <= at else None
+    if name == "PaperlessUnavailable":
+        failures = metric_query(
+            'sum(increase(prober_probe_total{namespace="paperless",container="paperless-ngx",'
+            'result="failed"}[30m]))', int(now().timestamp()), receipts, "failed_probes")
+        packet["paperless_30m"] = {"failed_probes": failures.get("failed_probes"),
+                                   "disallowed_host": rejected_hosts(receipts)}
     return packet
 
 

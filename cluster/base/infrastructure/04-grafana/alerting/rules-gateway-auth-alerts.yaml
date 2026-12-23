@@ -223,7 +223,7 @@ alerting:
       # Filesystem-level capacity, deliberately not per-PVC. There are two
       # filesystems on this node and each one is a shared failure domain:
       # /var carries etcd, container images and EVERY local-path PVC, and
-      # /var/mnt/seaweedfs carries all SeaweedFS data. If either fills, a
+      # /var/mnt/longhorn0 carries all Longhorn and SeaweedFS data. If either fills, a
       # long list of unrelated workloads fails together.
       #
       # Per-PVC alerting is not used here for two reasons. kubelet_volume_

@@ -52,12 +52,18 @@ spec:
             valueFrom:
               path: /tmp/recovered-at
       container:
-        image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
         command: ["/bin/sh", "-c"]
         args:
           - |
             set -eu
             S="drill-{{=sprig.trunc(8, workflow.uid)}}-pitr"
+            # Image and archive directory as the database has them now, so the
+            # drill holds after a PostgreSQL major upgrade.
+            get() { kubectl get clusters.postgresql.cnpg.io -n keycloak keycloak-pg -o jsonpath="$1"; }
+            IMAGE="$(get '{.spec.imageName}')"
+            SERVER="$(get '{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
+            [ -n "$IMAGE" ] || { echo "cannot read the image of keycloak/keycloak-pg"; exit 1; }
             # PostgreSQL stops at a target time only when the archive holds a commit
             # after it. Idle Keycloak can go ten minutes without one, so aim thirty back.
             TARGET=$(( $(date -u +%s) - 1800 ))
@@ -73,7 +79,7 @@ spec:
               labels:
                 recovery-scratch: "true"
             spec:
-              imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3
+              imageName: $IMAGE
               instances: 1
               enablePDB: false
               stopDelay: 30
@@ -98,7 +104,7 @@ spec:
                     name: barman-cloud.cloudnative-pg.io
                     parameters:
                       barmanObjectName: restore-archive
-                      serverName: keycloak-pg
+                      serverName: ${SERVER:-keycloak-pg}
             EOF
             if ! kubectl wait clusters.postgresql.cnpg.io -n backup-system "$S" --for=condition=Ready --timeout=1800s; then
               echo "DRILL: $S did not come up: $(kubectl get clusters.postgresql.cnpg.io -n backup-system "$S" -o jsonpath='{.status.phase} {.status.phaseReason}')"
@@ -126,7 +132,7 @@ spec:
 
     - name: checks
       container:
-        image: docker.io/library/postgres:17-alpine
+        image: docker.io/library/postgres:17.12-alpine
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -165,7 +171,7 @@ spec:
 
     - name: cleanup
       container:
-        image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
         command: ["/bin/sh", "-c"]
         args:
           - kubectl delete clusters.postgresql.cnpg.io -n backup-system "drill-{{=sprig.trunc(8, workflow.uid)}}-pitr" --ignore-not-found --timeout=300s

@@ -137,6 +137,10 @@ spec:
             app.kubernetes.io/name: talos-cve-watch
         - matchLabels:
             app.kubernetes.io/name: talos-fleet-health
+        # The merge worker reads homelab:broken around each merge.
+        - matchLabels:
+            app.kubernetes.io/name: renovate-cluster-maintainer
+            io.kubernetes.pod.namespace: cluster-maintainer
       toPorts:
         - ports:
             - port: "8428"

@@ -11,7 +11,7 @@ spec:
   chart:
     spec:
       chart: victoria-metrics-k8s-stack
-      version: 0.98.1
+      version: 0.101.0
       sourceRef:
         kind: HelmRepository
         name: victoriametrics
@@ -30,6 +30,14 @@ spec:
       remediateLastFailure: true
     cleanupOnFail: true
   values:
+    # Talos disables the SLI histogram at source. Keep API availability,
+    # certificate and client alerts in kubernetes-system-apiserver.
+    defaultRules:
+      groups:
+        kube-apiserver-availability.rules: {enabled: false}
+        kube-apiserver-burnrate.rules: {enabled: false}
+        kube-apiserver-histogram.rules: {enabled: false}
+        kube-apiserver-slos: {enabled: false}
     vmsingle:
       enabled: true
       spec:
@@ -174,7 +182,7 @@ spec:
       image:
         registry: registry.k8s.io
         repository: kube-state-metrics/kube-state-metrics
-        tag: v2.20.0
+        tag: v2.21.0
       enabled: true
       # 7-day peak working set 222Mi; 512Mi leaves ~2.3x headroom. This scales
       # with object count, so the headroom is the point -- a burst of Jobs or
@@ -296,7 +304,7 @@ spec:
     victoria-metrics-operator:
       image:
         repository: victoriametrics/operator
-        tag: v0.75.2
+        tag: v0.76.0
       resources:
         requests:
           cpu: 50m

@@ -52,7 +52,7 @@ def write_artifacts(root, incident, stage, candidate=False, cause="Fixture diagn
     report.write_text(cause, encoding="utf-8")
     canonical = f"/home/cao/reports/{report.name}" if candidate else str(report)
     handoff.write_text(json.dumps({
-        "schema_version": 1, "incident_id": incident, "stage": stage, "status": "investigated",
+        "schema_version": 1, "incident_id": incident, "stage": stage, "status": "active" if candidate else "investigated",
         "summary": cause, "report_path": canonical, "recommended_checks": [],
         "hypotheses": [{"cause": cause, "evidence": ["fixture"], "confidence": 0.96}],
         "root_cause_confirmed": True, "scope": "application" if incident.startswith("screener") else "cluster",
@@ -178,6 +178,12 @@ class IncidentReplayTests(unittest.TestCase):
                     with self.assertRaisesRegex(crew_handoff.HandoffError, "missing_handoff"):
                         crew_handoff.run_stage(fail, "rca", "Investigate.", *rca)
                 self.assertEqual(fail.call_count, 2)
+                repair = fail.call_args.args[2]
+                self.assertIn("missing_handoff", repair)
+                self.assertIn(str(root / "handoffs" / f"{incident}-rca.json"), repair)
+                self.assertIn("root_cause_confirmed", repair)
+                self.assertIn("--validate-handoff", repair)
+                self.assertNotIn("Investigate.", repair)
                 self.assertEqual(crew_handoff.outcome(incident, "rca")["status"], "failed")
 
     def test_incomplete_rca_fields_cannot_complete_crew(self):

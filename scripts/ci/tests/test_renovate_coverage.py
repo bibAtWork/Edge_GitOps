@@ -17,18 +17,39 @@ class RenovateCoverage(unittest.TestCase):
         manager = next(m for m in config["customManagers"]
                        if "cloudnative-pg/postgresql" in str(m.get("matchStrings")))
         expression = manager["matchStrings"][0].replace("(?<", "(?P<")
-        for tag in ("16.15", "16.15-minimal-bookworm"):
+        for tag in ("16.15", "16.15-minimal-bookworm", "18.7-minimal-trixie"):
             with self.subTest(tag=tag):
                 match = re.search(expression, f"imageName: ghcr.io/cloudnative-pg/postgresql:{tag}")
                 self.assertEqual(match.group("currentValue"), tag)
         digest = "sha256:" + "a" * 64
         pinned = re.search(expression, f"imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@{digest}")
         self.assertEqual(pinned.group("currentDigest"), digest)
-        rule = next(r for r in config["packageRules"]
-                    if "ghcr.io/cloudnative-pg/postgresql" in r.get("matchPackageNames", []))
-        allowed = re.compile(rule["allowedVersions"].strip("/"))
-        self.assertIsNotNone(allowed.fullmatch("16.16-minimal-bookworm"))
-        self.assertIsNone(allowed.fullmatch("17.0-minimal-bookworm"))
+
+    def test_a_postgresql_major_is_never_proposed_and_patches_keep_their_debian_release(self):
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text())
+        rules = [r for r in config["packageRules"]
+                 if "ghcr.io/cloudnative-pg/postgresql" in r.get("matchPackageNames", [])]
+        self.assertTrue(any(r.get("matchUpdateTypes") == ["major"] and r.get("enabled") is False
+                            for r in rules))
+        expression = next(r["versioning"] for r in rules if "versioning" in r)
+        versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
+        for tag, major, release in (("16.16-minimal-bookworm", "16", "minimal-bookworm"),
+                                    ("18.7-minimal-trixie", "18", "minimal-trixie")):
+            with self.subTest(tag=tag):
+                match = versioning.match(tag)
+                self.assertEqual((match.group("major"), match.group("compatibility")), (major, release))
+        self.assertIsNone(versioning.match("18.7-standard-trixie"))
+
+    def test_a_client_image_release_is_a_patch_like_the_server_release(self):
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        expression = next(r["versioning"] for r in config["packageRules"]
+                          if "docker.io/library/postgres" in r.get("matchPackageNames", []) and "versioning" in r)
+        versioning = re.compile(expression.removeprefix("regex:").replace("(?<", "(?P<"))
+        for tag, major, patch in (("17.12-alpine", "17", "12"), ("18.7-alpine", "18", "7")):
+            with self.subTest(tag=tag):
+                match = versioning.match(tag)
+                self.assertEqual((match.group("major"), match.group("patch"), match.group("compatibility")),
+                                 (major, patch, "alpine"))
 
     def setUp(self):
         self.file = "cluster/base/test.yaml"
@@ -109,6 +130,50 @@ class RenovateCoverage(unittest.TestCase):
                  ".github/workflows/test.yml": 'jobs: {test: {steps: [{uses: "actions/setup-node@v6", with: {node-version: "24"}}]}}'}
         pins = coverage.inventory(files)
         self.assertEqual({p.name for p in pins}, {"community.general", "actions/setup-node", "node"})
+
+    def test_a_file_group_may_not_take_a_package_out_of_its_package_group(self):
+        package = {"matchPackageNames": ["nginx"], "groupName": "web"}
+        file_rule = {"matchFileNames": ["cluster/*.yaml"], "groupName": "app"}
+        deps = {self.file: [self.dep]}
+        self.assertTrue(coverage.split_groups(deps, {"packageRules": [package, file_rule]}))
+        # and the coverage check reports it, so the CI job fails
+        self.assertTrue(self.errors(deps, {"packageRules": [package, file_rule]}))
+        self.assertEqual(self.errors(deps, {"packageRules": [file_rule, package]}), [])
+        # Declared in the other order the package rule wins, which is the intent.
+        self.assertEqual(coverage.split_groups(deps, {"packageRules": [file_rule, package]}), [])
+        # Leaving the package out of the file rule is the fix, in any order.
+        exclusive = {**file_rule, "matchPackageNames": ["!nginx"]}
+        self.assertEqual(coverage.split_groups(deps, {"packageRules": [package, exclusive]}), [])
+        # An exclusion that names another package leaves the shadowing in place.
+        typo = {**file_rule, "matchPackageNames": ["!ngin"]}
+        self.assertTrue(coverage.split_groups(deps, {"packageRules": [package, typo]}))
+        # A package rule that is itself limited to a file is not a package-wide group.
+        scoped = {**package, "matchFileNames": ["cluster/*.yaml"], "groupName": "web-here"}
+        self.assertEqual(coverage.split_groups(deps, {"packageRules": [scoped, file_rule]}), [])
+        # Other packages in that file stay in the file's group.
+        other = {"cluster/a.yaml": [{**self.dep, "depName": "redis"}]}
+        self.assertEqual(coverage.split_groups(other, {"packageRules": [package, file_rule]}), [])
+        # A rule that names both the package and the file is a deliberate override.
+        both = {**file_rule, "matchPackageNames": ["nginx"]}
+        self.assertEqual(coverage.split_groups(deps, {"packageRules": [package, both]}), [])
+
+    def test_a_grouping_rule_with_a_selector_the_check_cannot_read_fails_closed(self):
+        rule = {"matchPackageNames": ["nginx"], "matchUpdateTypes": ["patch"], "groupName": "web"}
+        with self.assertRaises(ValueError):
+            coverage.split_groups({"cluster/a.yaml": [self.dep]}, {"packageRules": [rule]})
+
+    def test_the_kuberlr_image_in_the_upgrade_controller_release_stays_in_its_own_group(self):
+        # The image is a ConfigMap string in that HelmRelease, read by a custom manager. Its file
+        # rule once took it from the kuberlr group, so one update became two pull requests that
+        # each failed the check that every occurrence moves together.
+        config = json.loads((Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8"))
+        release = "cluster/base/infrastructure/15-system-upgrade-controller/operator/helmrelease.yaml"
+        gate = "cluster/base/infrastructure/15-system-upgrade-controller/config/upgrade-gate-cronjob.yaml"
+        image = {"manager": "custom.regex", "datasource": "docker", "depName": "docker.io/rancher/kuberlr-kubectl",
+                 "currentValue": "v9.0.6"}
+        chart = {"manager": "flux", "datasource": "helm", "depName": "system-upgrade-controller"}
+        deps = {release: [image, chart], gate: [{**image, "manager": "kubernetes"}]}
+        self.assertEqual(coverage.split_groups(deps, config), [])
 
     def test_file_disable_and_later_enable_follow_rule_order(self):
         rule = {"matchFileNames": ["cluster/base/*.yaml"], "enabled": False}

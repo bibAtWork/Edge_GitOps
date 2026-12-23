@@ -1,5 +1,41 @@
 # Upgrade controller settings and kubectl compatibility
 
+Scheduled upgrade Plans are held during the NVMe cutover. Their selectors
+require `talos.homelab/storage-cutover-ready=true`. After the cutover passes
+its backup and API health checks, remove this temporary selector from all
+three scheduled Plans in a single PR. The regular upgrade gates then apply.
+
+## Storage and lease preflight
+
+A Plan with no matching nodes may report Complete. Compare the node OS,
+kubelet and API versions with the targets. Leave the storage selector in
+place until the staffed cutover and recovery checks have passed.
+
+On 16, 17 and 18 December 2026 the Trivy DB downloads coincided with etcd
+WAL fsync p99 of 336, 605 and 308 ms respectively over two-minute windows.
+The 18 December control-plane lease failures occurred during the download.
+This is a repeatable correlation. Check other writers before changing disk layout.
+
+1. Run `python scripts/cluster-health.py --mode pre-update` and inspect each
+   warning. Verify all offsite recovery points, a tested restore, console access,
+   the previous boot image and free staging space before scheduling downtime.
+2. Compare `kubectl -n trivy-system logs deploy/trivy-server --since=48h`
+   download times against the following instant queries at the end of each
+   download and one hour earlier. Check scheduler and controller-manager lease
+   errors over the same interval.
+   ```promql
+   histogram_quantile(0.99, sum by (le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket[2m])))
+   topk(5, sum by (namespace,pod) (rate(container_fs_writes_bytes_total{container!=""}[2m])))
+   ```
+3. Check `kubectl -n trivy-system exec deploy/trivy-server -- du -sh /cache/db`.
+   The extracted DB approached the 2 GiB cache ceiling in December. Check the
+   actual size before staging a new copy. A memory-backed cache needs a separate
+   memory budget for extraction and replacement.
+4. Defer the upgrade on recurring lease failures, a failed health gate or
+   insufficient copy space. Repeat these measurements across a complete DB
+   refresh after the cutover. Confirm the node and API versions independently
+   after each staffed upgrade.
+
 The controller in `cattle-system` reads `system-upgrade-controller-config` only
 when its Pod starts. Flux can apply a ConfigMap change without disturbing an
 upgrade Plan. Restart the Deployment separately, in a staffed maintenance

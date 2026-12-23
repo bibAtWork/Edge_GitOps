@@ -45,7 +45,7 @@ spec:
               # is the actual one-shot CLI image (Entrypoint: ["kubescape"],
               # confirmed via the image manifest). The v4.0.13 one-shot scan
               # and its Prometheus output were verified with a live canary.
-              image: quay.io/kubescape/kubescape-cli:v4.0.21
+              image: quay.io/kubescape/kubescape-cli:v4.0.23
               args:
                 - scan
                 - framework
@@ -88,7 +88,7 @@ spec:
               # Jobs and the upgrade gates. It carries wget, which is all this
               # step needs now -- no jq, no python, no aws-cli, nothing installed
               # at runtime.
-              image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+              image: docker.io/rancher/kuberlr-kubectl:v9.0.7
               command:
                 - /bin/sh
                 - -c
