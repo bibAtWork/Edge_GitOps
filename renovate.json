@@ -327,14 +327,16 @@
         "allowedVersions": "<110.0.0 || >110.0.0"
     },
     {
-      "description": "Group the CLUSTER's Talos version and machineconfig installer pins in one PR. Patch updates within the current Talos minor line may auto-merge after the image gate and Talos image workflow pass; a new Talos minor line requires review. The workstation talosctl binary is grouped separately.",
+      "description": "Group the CLUSTER's Talos version and machineconfig installer pins in one PR. Patch updates auto-merge after the image gate and Talos image workflow pass. A new minor also waits in the image gate until it is 30 days old or scores lower on CVEs (scripts/ci/upgrade_readiness.py); separateMinorPatch keeps patches of the running minor on offer meanwhile. The workstation talosctl binary is grouped separately.",
       "matchPackageNames": ["siderolabs/talos"],
-      "groupName": "talos"
+      "groupName": "talos",
+      "separateMinorPatch": true
     },
     {
-      "description": "Kubernetes control-plane version is tracked separately from Talos. Patch updates may auto-merge after the image gate and Talos image workflow pass; minor version changes require review.",
+      "description": "Kubernetes control-plane version is tracked separately from Talos. Patch updates auto-merge after the image gate and Talos image workflow pass. A new minor also waits in the image gate until it is 30 days old or scores lower on CVEs (scripts/ci/upgrade_readiness.py), and needs a Talos release that supports it; separateMinorPatch keeps patches of the running minor on offer meanwhile.",
       "matchPackageNames": ["kubernetes/kubernetes"],
-      "groupName": "kubernetes"
+      "groupName": "kubernetes",
+      "separateMinorPatch": true
     },
     {
       "description": "Label major updates — CI workflow uses this to skip Trivy auto-merge",
