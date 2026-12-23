@@ -19,7 +19,39 @@ spec:
   interval: 10m
   path: ./
   prune: true
+  # Without this the other repository is applied as cluster-admin: targetNamespace
+  # does not stop cluster-scoped objects. It ships ConfigMaps only; a new kind
+  # fails here until the Role below allows it.
+  serviceAccountName: lakehouse-code-sync
   targetNamespace: lakehouse
   sourceRef:
     kind: GitRepository
     name: lakehouse-code
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lakehouse-code-sync
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: lakehouse-code-sync
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lakehouse-code-sync
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: lakehouse-code-sync
+subjects:
+  - kind: ServiceAccount
+    name: lakehouse-code-sync
+    namespace: lakehouse
