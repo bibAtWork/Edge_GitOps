@@ -57,8 +57,8 @@ name: Talos image
 # ── Why the Talos/Kubernetes support check exists ────────────────────────────
 # Each pin passed its own checks while Kubernetes v1.38.0 was merged next to a
 # Talos 1.14 pin, which supports 1.37 at most. `talosctl upgrade-k8s` would only
-# have refused it in the upgrade window. No API serves the support matrix, so
-# version_pins.py carries its rows and fails on a Talos minor without one.
+# have refused it in the upgrade window. version_pins.py reads the range from the
+# source of the pinned Talos release, so no table is kept here.
 
 on:
   pull_request:
