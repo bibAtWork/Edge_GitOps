@@ -100,3 +100,53 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+          # Each volume has its own size limit, which the disk rules above cannot see.
+          # 85% because the log store deletes old data to stay at about 80%.
+          # local-path volumes report no stats; they share /var, covered above.
+          - uid: persistent-volume-almost-full
+            title: PersistentVolumeAlmostFull
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: 'max by (namespace, persistentvolumeclaim) (1 - kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes)'
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.85]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # No data means no volume reports its fill level at all.
+            noDataState: Alerting
+            execErrState: Error
+            for: 30m
+            annotations:
+              summary: >-
+                Volume {{ "{{" }} $labels.namespace }}/{{ "{{" }} $labels.persistentvolumeclaim }} is more than 85% full
+              description: >-
+                A full volume stops whatever writes to it. Enlarge the claim or reduce what it holds. If there is no data at all, check that the kubelet metrics are still scraped.
+            labels:
+              severity: warning
+            isPaused: false
