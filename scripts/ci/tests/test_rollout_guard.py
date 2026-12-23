@@ -12,6 +12,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 MAINTAINER = ROOT / "cluster/base/applications/cluster-maintainer"
 with patch.object(sys, "path", [str(MAINTAINER), *sys.path]):
+    import ci_retries
     import rollout_guard as guard
 
 REVISION = "a" * 40
@@ -124,10 +125,18 @@ class WindowTest(unittest.TestCase):
         self.assertTrue(guard.in_window(self.at(2, 30, offset=1)))
         self.assertFalse(guard.in_window(self.at(1, 30, offset=1)))
 
-    def test_rebases_for_the_window_start_at_midnight(self):
-        self.assertTrue(guard.may_rebase(self.at(0, 0)))
-        self.assertFalse(guard.may_rebase(self.at(2, 30)))
+    def test_rebases_for_the_window_happen_only_while_they_can_still_merge(self):
+        self.assertFalse(guard.may_rebase(self.at(0, 59)))  # stale before the window opens
+        self.assertTrue(guard.may_rebase(self.at(1, 0)))
+        self.assertTrue(guard.may_rebase(self.at(1, 39)))
+        self.assertFalse(guard.may_rebase(self.at(1, 40)))
         self.assertFalse(guard.may_rebase(self.at(12, 0)))
+
+    def test_the_last_rebase_leaves_time_for_a_retried_check(self):
+        """A check that fails on a download is run again after the first backoff, at the maintainer's
+        next run; the CVE gate waits for the others, so it can take that step a second time."""
+        step = ci_retries.BACKOFF_MINUTES[0] + 15  # the CronJob runs every 15 minutes
+        self.assertGreaterEqual(guard.WINDOW[1] - guard.REBASE_WINDOW[1], 2 * step)
 
 
 class HealthTest(unittest.TestCase):

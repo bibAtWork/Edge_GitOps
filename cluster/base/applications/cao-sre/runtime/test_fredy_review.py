@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -143,6 +144,19 @@ class FredyReviewTests(unittest.TestCase):
         self.assertIn("max(cao_sre_fredy_review_consecutive_failures)", block)
         self.assertIn("cao_sre_fredy_review_consecutive_failures", published)
 
+    def test_the_agent_is_told_what_to_review(self):
+        """CAO fills `[[name]]` and leaves anything else as it stands (its utils/template.py). The
+        flow once used `{{name}}`, so every review started without a release or a file to write."""
+        flow = Path(__file__).parent.parent / "flows" / "fredy-review.md"
+        prompt = flow.read_text(encoding="utf-8").split("---", 2)[2]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(fredy_review, "STATE", Path(directory)), \
+                patch.object(fredy_review, "stable_release", return_value=("32.3.0", "a" * 40)), \
+                patch.object(fredy_review, "relevant_paths", return_value=["lib/provider/immowelt.js"]):
+            output = fredy_review.gate()["output"]
+        self.assertEqual(set(re.findall(r"\[\[(\w+)\]\]", prompt)), set(output))
+        rendered = re.sub(r"\[\[(\w+)\]\]", lambda match: str(output[match[1]]), prompt)
+        self.assertNotRegex(rendered, r"\{\{|\}\}|\[\[|\]\]")
     def test_relevant_release_runs_agent_and_records_valid_review(self):
         sha = "b" * 40
         file = "lib/provider/immoscout.js"

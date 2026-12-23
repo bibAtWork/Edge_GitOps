@@ -23,9 +23,11 @@ from node_exporter import FLUX
 # Minutes after midnight UTC. Recovery points start at 01:00; the last merge of a night
 # leaves room for its verification before promotion at 03:00.
 WINDOW = (60, 160)
-# Outside this stretch a rebase of a window-bound update would only spend CI on a result
-# that is stale by the time the window opens, and would block the one rebase slot.
-REBASE_WINDOW = (0, 150)
+# A window-bound update is rebased only while it can still merge: a rebase before the window
+# goes stale, because every other merge moves the branch. The last one leaves this long for a
+# check that failed on a download to be run again and still merge.
+CHECKS_WITH_RETRIES = 60
+REBASE_WINDOW = (WINDOW[0], WINDOW[1] - CHECKS_WITH_RETRIES)
 POINT_MAX_AGE = timedelta(hours=4)
 
 # What each component needs is declared in apps.json, not here: whether it merges only in the

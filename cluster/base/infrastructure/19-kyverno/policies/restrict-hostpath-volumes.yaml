@@ -53,15 +53,15 @@ spec:
   - name: allowed
     expression: >-
       {
-        'seaweedfs': ['/var/mnt/seaweedfs', '/var/mnt/seaweedfs/*'],
+        'seaweedfs': ['/var/mnt/longhorn0/seaweedfs', '/var/mnt/longhorn0/seaweedfs/*'],
         'tailscale': ['/dev/net/tun'],
         'monitoring-agents': ['/', '/proc', '/sys', '/var/log/pods', '/var/log/audit/kube']
       }
   validations:
   - message: hostPath volumes are limited to the paths allowed for this namespace
       (see the `allowed` variable in restrict-hostpath-volumes).
-    # `..` is rejected outright: '/var/mnt/seaweedfs/../../etc' starts with an
-    # allowed prefix and the kubelet resolves it to /etc.
+    # `..` is rejected outright: '/var/mnt/longhorn0/seaweedfs/../replicas' starts with an
+    # allowed prefix and the kubelet resolves it to Longhorn's replicas.
     expression: >-
       object.spec.?volumes.orValue([]).all(v, !has(v.hostPath) ||
         (!v.hostPath.path.contains('..') &&

@@ -61,8 +61,10 @@ work and need none of this. A major is decided by a person and follows these ste
    Each restores from AWS on the image the database runs and applies the policy's restore checks. They
    can run at the same time; in December 2026 they took 3 minutes (Keycloak) to 10 (screener). The
    promotion's own verification reads indexes, not data, and is not enough.
-5. **Upgrade,** one database at a time: merge its commit. The operator stops the pod, runs the
-   upgrade job and starts the new server. Wait for `Cluster in healthy state`.
+5. **Upgrade,** one database at a time: squash-merge its pull request. Never rebase-merge: GitHub
+   does not sign rebased commits, and Flux applies nothing while the head commit is unsigned. The
+   operator stops the pod, runs the upgrade job and starts the new server. Wait for
+   `Cluster in healthy state`.
 6. **Check it:**
    - `select version()`, the dataset's restore checks against the live database;
    - `ANALYZE` (statistics are not carried over);

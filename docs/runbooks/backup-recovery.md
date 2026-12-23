@@ -258,8 +258,17 @@ runbook can become stale after Renovate updates the cluster:
 | Dataset | Source | Database, owner | Restore requirement |
 |---|---|---|---|
 | `keycloak-db` | `keycloak/keycloak-pg` | `keycloak`, `keycloak` | Use source `spec.imageName` |
-| `immich-db` | `immich/immich-pg` | `immich`, `immich` | Use source `spec.imageName` and `postgresql: {shared_preload_libraries: [vchord.so]}` |
+| `immich-db` | `immich/immich-pg` | `immich`, `immich` | Use source `spec.imageName`, `spec.postgresql.shared_preload_libraries` and `spec.postgresql.extensions` |
 | `filer-db` | `seaweedfs/filer-meta-pg` | `seaweedfs_filer`, `seaweedfs` | Use source `spec.imageName` |
+
+**2026-12-23, PostgreSQL 18:** all five clusters moved to PostgreSQL 18 on Debian 13, each with a new
+archive (`postgres/<cluster>-pg18/`). A point or archive from before that date restores only on the
+image it was taken with:
+
+| Cluster | Image before | Archive before |
+|---|---|---|
+| `immich-pg` | `ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1` | `postgres/immich-pg/` |
+| the other four | `ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3` | `postgres/<cluster>/` |
 
 The installed `vchord` extension can lag the image. After restoring Immich, inspect
 `pg_extension.extversion`; when updating VectorChord, run `VACUUM (ANALYZE)` on
