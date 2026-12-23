@@ -4,6 +4,8 @@
   version_pins.py release     KUBERNETES_VERSION names a real, plain vX.Y.Z release
   version_pins.py minor-step  a PR advances KUBERNETES_VERSION by at most one minor
   version_pins.py downgrade   a PR that lowers either pin carries `confirmed-downgrade`
+  version_pins.py talos-support
+                              the pinned Talos minor supports the pinned Kubernetes
 
 `minor-step` and `downgrade` compare the working tree with the PR's base branch
 (BASE_REF, the branch name as GitHub gives it; compared against origin/<BASE_REF>).
@@ -118,6 +120,45 @@ def minor_step(old, new):
     return True, f"  ok    {old} -> {new} (delta: {delta} minor)"
 
 
+# ── talos-support ────────────────────────────────────────────────────────────
+#
+# Every Talos minor supports a fixed range of Kubernetes minors, published in its
+# support matrix (docs.siderolabs.com/talos/vX.Y/getting-started/support-matrix).
+# Nothing serves that as data, so the rows are written here. Without them v1.38.0
+# was merged while Talos was pinned to 1.14, which stops at 1.37: each pin passed
+# its own checks and nothing compared the two. A Talos minor with no row fails, so
+# the row is added by whoever moves to it.
+
+TALOS_KUBERNETES_MINORS = {
+    "1.14": (32, 37),  # as published on 2026-12-23
+    "1.15": (33, 38),
+}
+
+
+def talos_support(talos, kubernetes, table=TALOS_KUBERNETES_MINORS):
+    """-> (ok, message) for the two plain vX.Y.Z pins."""
+    for name, value in (("TALOS_VERSION", talos), ("KUBERNETES_VERSION", kubernetes)):
+        if not PLAIN_VERSION.match(value or ""):
+            return False, f"{name} is missing or not a plain vX.Y.Z release: '{value}'"
+    line = talos[1:].rsplit(".", 1)[0]
+    if line not in table:
+        return False, (f"No Kubernetes support range is recorded for Talos {line}. Add it to "
+                       f"TALOS_KUBERNETES_MINORS from the Talos {line} support matrix.")
+    low, high = table[line]
+    major, minor = (int(part) for part in kubernetes[1:].split(".")[:2])
+    if major != 1 or not low <= minor <= high:
+        return False, (f"Talos {line} supports Kubernetes 1.{low} to 1.{high}, not {kubernetes}. Move Talos "
+                       f"first, or keep Kubernetes inside that range.")
+    return True, f"  ok    Talos {line} supports Kubernetes {kubernetes}"
+
+
+def cmd_talos_support():
+    pins = read_versions_env()
+    ok, message = talos_support(pins.get("TALOS_VERSION", ""), pins.get("KUBERNETES_VERSION", ""))
+    print(message if ok else f"::error::{message}")
+    return 0 if ok else 1
+
+
 def base_ref():
     base = os.environ.get("BASE_REF", "")
     return f"origin/{base}"
@@ -203,7 +244,8 @@ def cmd_downgrade():
     return 0 if ok else 1
 
 
-COMMANDS = {"release": cmd_release, "minor-step": cmd_minor_step, "downgrade": cmd_downgrade}
+COMMANDS = {"release": cmd_release, "minor-step": cmd_minor_step, "downgrade": cmd_downgrade,
+            "talos-support": cmd_talos_support}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:

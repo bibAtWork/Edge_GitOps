@@ -332,9 +332,10 @@
       "groupName": "talos"
     },
     {
-      "description": "Kubernetes control-plane version is tracked separately from Talos. Patch updates may auto-merge after the image gate and Talos image workflow pass; minor version changes require review.",
+      "description": "Kubernetes control-plane version is tracked separately from Talos. Patch updates may auto-merge after the image gate and Talos image workflow pass; minor version changes require review. separateMinorPatch keeps patches of the running minor on offer while a new minor waits for a Talos release that supports it.",
       "matchPackageNames": ["kubernetes/kubernetes"],
-      "groupName": "kubernetes"
+      "groupName": "kubernetes",
+      "separateMinorPatch": true
     },
     {
       "description": "Label major updates — CI workflow uses this to skip Trivy auto-merge",

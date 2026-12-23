@@ -241,8 +241,43 @@ class MinorStep(unittest.TestCase):
         self.assertEqual(version_pins.minor_of(None), "")
 
 
+class TalosSupport(unittest.TestCase):
+    def ok(self, talos, kubernetes):
+        return version_pins.talos_support(talos, kubernetes)[0]
+
+    def test_kubernetes_newer_than_the_talos_line_supports_fails(self):
+        ok, message = version_pins.talos_support("v1.14.8", "v1.38.0")
+        self.assertFalse(ok)
+        self.assertIn("1.32 to 1.37", message)
+
+    def test_kubernetes_older_than_the_talos_line_supports_fails(self):
+        self.assertFalse(self.ok("v1.14.8", "v1.31.0"))
+
+    def test_both_ends_of_the_range_pass(self):
+        self.assertTrue(self.ok("v1.14.8", "v1.32.0"))
+        self.assertTrue(self.ok("v1.14.8", "v1.37.4"))
+        self.assertTrue(self.ok("v1.15.0", "v1.38.0"))
+
+    def test_a_talos_line_without_a_row_fails(self):
+        ok, message = version_pins.talos_support("v1.16.0", "v1.37.0")
+        self.assertFalse(ok)
+        self.assertIn("No Kubernetes support range", message)
+
+    def test_a_missing_pin_fails(self):
+        self.assertFalse(self.ok("", "v1.37.0"))
+        self.assertFalse(self.ok("v1.14.8", ""))
+
+    def test_another_kubernetes_major_fails(self):
+        self.assertFalse(self.ok("v1.14.8", "v2.35.0"))
+
+    def test_the_pins_in_the_repository_are_supported(self):
+        pins = version_pins.read_versions_env()
+        ok, message = version_pins.talos_support(pins["TALOS_VERSION"], pins["KUBERNETES_VERSION"])
+        self.assertTrue(ok, message)
+
+
 class Downgrade(unittest.TestCase):
-    OLD = {"TALOS_VERSION": "v1.14.1", "KUBERNETES_VERSION": "v1.37.0"}
+    OLD ={"TALOS_VERSION": "v1.14.1", "KUBERNETES_VERSION": "v1.37.0"}
 
     def test_a_forward_bump_is_not_a_downgrade(self):
         self.assertEqual(version_pins.downgraded_keys(self.OLD, {**self.OLD, "TALOS_VERSION": "v1.14.2"}), [])
