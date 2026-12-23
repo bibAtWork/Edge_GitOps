@@ -7,7 +7,7 @@ spec:
   instances: 1
   enablePDB: false
   stopDelay: 300
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-bookworm@sha256:8a7000d4952e415cafc638a1d6c162f0aec904acbb250da4f8b43694a7b74877
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:ab3f69f6704b134a409636e74c0f7f6c6550826511687d9ae720ff0488612da0
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
