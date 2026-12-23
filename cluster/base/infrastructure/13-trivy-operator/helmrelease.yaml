@@ -204,9 +204,10 @@ spec:
         # close to that ratio. It is also not the cause of memory pressure, so
         # it was first to die for someone else's spike.
         # 512Mi -> 896Mi: p95 had grown to 806Mi by 2026-12-23.
-        memory: 896Mi
+        # 896Mi -> 1152Mi: 1.25 x the 7-day p95 of 919Mi (maximum 989Mi).
+        memory: 1152Mi
       limits:
         # Raised with the request. A p95 of 507Mi against a 512Mi ceiling is a
         # workload living at its limit, so leaving the limit there would trade
         # eviction risk for OOM-kill risk rather than removing it.
-        memory: 1Gi
+        memory: 1536Mi
