@@ -52,7 +52,7 @@ jobs:
             exit "$rc"
           }
           echo "name=$profile" >> "$GITHUB_OUTPUT"
-      - uses: helm/kind-action@v1.15.2
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         if: steps.profile.outputs.name == 'external-dns' || steps.profile.outputs.name == 'local-path'
         with:
           cluster_name: renovate-review
