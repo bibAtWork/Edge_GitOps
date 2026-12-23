@@ -1,0 +1,20 @@
+# Cutover step 4: a privileged pod that can mount the two partitions. Delete it right after the copy.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nvme-copy
+  namespace: kube-system
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  containers:
+    - name: copy
+      image: docker.io/library/python:3.15.2-slim
+      command: ["sleep", "infinity"]
+      securityContext:
+        privileged: true
+      volumeMounts:
+        - {name: dev, mountPath: /dev}
+  volumes:
+    - name: dev
+      hostPath: {path: /dev}

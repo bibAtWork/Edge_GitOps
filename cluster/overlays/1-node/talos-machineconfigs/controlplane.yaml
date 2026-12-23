@@ -92,19 +92,6 @@ machine:
       imageGCHighThresholdPercent: 65
       imageGCLowThresholdPercent: 55
       imageMaximumGCAge: 168h
-    # Bind-mounts the PARENT of the user volumes, not each volume. With rshared
-    # propagation any number of /var/mnt/* user volumes are carried into the
-    # kubelet container automatically, so adding a disk later needs no change
-    # here. Without this the kubelet cannot see u-longhorn0 or u-seaweedfs at
-    # all, and Longhorn comes up with no disk to schedule on.
-    extraMounts:
-      - destination: /var/mnt
-        type: bind
-        source: /var/mnt
-        options:
-          - bind
-          - rshared
-          - rw
 
   # Longhorn disk discovery. defaultDataPath in the Helm chart is a single
   # cluster-wide string and cannot describe per-node layouts, so labeled-node
@@ -432,70 +419,27 @@ cluster:
                     - --set=cgroup.autoMount.enabled=false
                     - --set=cgroup.hostRoot=/sys/fs/cgroup
 ---
-# Dedicated NVMe for SeaweedFS, per Sidero's Talos+SeaweedFS guidance.
+# Longhorn and SeaweedFS share one volume on the NVMe, mounted at /var/mnt/longhorn0
+# (Longhorn's disk path, named in the node.longhorn.io/default-disks-config annotation
+# above). SeaweedFS lives in a directory on it, so both grow as they need to instead of
+# each being held to a fixed partition. Keeping them off the system disk keeps their
+# writes away from etcd, which is unusually sensitive to fsync latency.
 #
-# The node has two disks and only one was in use: sda (500GB SATA SSD) holds
-# EFI/META/STATE/EPHEMERAL and therefore the OS, etcd, container images, and
-# every local-path PVC -- while nvme0n1 (512GB NVMe, faster) sat completely
-# unpartitioned and idle. Confirmed empty before provisioning: no partition
-# table, no filesystem signature, no label.
+# Talos can only resize a user volume by destroying and recreating the partition, so
+# changing the size on a node that holds data LOSES it. Moving an existing node to this
+# layout is a planned cutover: docs/runbooks/nvme-storage-cutover.md. Read its warning
+# about the old copy on the NVMe before changing anything on the node.
 #
-# Giving SeaweedFS its own disk takes cluster storage off the same spindle as
-# the OS and etcd, so SeaweedFS load or a runaway volume can no longer create
-# disk pressure on the control plane -- the shared-failure-domain risk called
-# out in the 2026-08-18 cluster audit.
-#
-# The selector can only ever match the NVMe: sda is transport "sata" and is
-# additionally excluded by !system_disk. Note Sidero's warning that a selector
-# matching no disk fails SILENTLY -- verify with `talosctl get volumestatus`
-# (expect u-seaweedfs phase=ready) rather than assuming success.
-#
-# Mounts at /var/mnt/seaweedfs. Verified live: /dev/nvme0n1p1, xfs, ready.
-# ⚠️ SIZES ARE LOAD-BEARING. This file previously gave seaweedfs up to 480GiB
-# and declared no longhorn0 at all, while the node had actually been
-# repartitioned to 120 + 340 by longhorn-node.patch.yaml. Bootstrapping from
-# the old version produced SeaweedFS owning nearly the whole NVMe, no Longhorn
-# volume, and no way to reach the intended layout except by destroying the
-# SeaweedFS partition and starting again.
-#
-# Talos can only resize a user volume by destroying and recreating the
-# partition, so changing either size below on a node that already holds data
-# LOSES that data. Evacuate first.
-#
-# Explicit sizes rather than grow:true. With two volumes selecting the same
-# disk, grow on either races the other for the remaining space depending on
-# evaluation order; fixed sizes are deterministic. 120 + 340 = 460GiB of the
-# ~477GiB usable, leaving headroom for partition alignment.
-apiVersion: v1alpha1
-kind: UserVolumeConfig
-name: seaweedfs
-provisioning:
-  diskSelector:
-    match: disk.transport == "nvme" && !system_disk
-  minSize: 100GiB
-  maxSize: 120GiB
-  grow: false
-filesystem:
-  type: xfs
----
-# Longhorn's data disk, mounted at /var/mnt/longhorn0 and named in the
-# node.longhorn.io/default-disks-config annotation above.
-#
-# Why Longhorn is NOT on the system disk: /var/lib/longhorn would sit on
-# EPHEMERAL alongside /var/lib/etcd. etcd is unusually sensitive to fsync
-# latency, and sustained replica writes on the same filesystem push its fsync
-# p99 up -- which presents as leader elections and slow API responses, i.e.
-# looks like a control-plane fault rather than a storage one. Putting Longhorn
-# on the NVMe separates them at the device level, not just the filesystem
-# level.
+# A selector matching no disk fails SILENTLY -- verify with `talosctl get volumestatus`
+# (expect u-longhorn0 phase=ready).
 apiVersion: v1alpha1
 kind: UserVolumeConfig
 name: longhorn0
 provisioning:
   diskSelector:
     match: disk.transport == "nvme" && !system_disk
-  minSize: 300GiB
-  maxSize: 340GiB
+  minSize: 450GiB
+  maxSize: 470GiB
   grow: false
 filesystem:
   type: xfs

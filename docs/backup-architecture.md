@@ -136,12 +136,11 @@ or catch-up deadline cannot drift independently of its schedule.
 
 ## Failure domain: the local repository is not offsite from production
 
-**SeaweedFS and Longhorn are two partitions of the same physical NVMe**
-(`cluster/overlays/1-node/talos-machineconfigs/controlplane.yaml`, `UserVolumeConfig` `seaweedfs`
-and `longhorn0`, both selecting `disk.transport == "nvme" && !system_disk` -- the node's only NVMe).
-That disk is deliberately separate from `sda`, which holds the OS, etcd and every `local-path` PVC
--- but it is not separate from production. Losing it loses the Longhorn volumes it backs, the local
-restic repository, and every WAL archive at once, in the same event.
+**SeaweedFS and Longhorn share one volume on the NVMe**
+(`cluster/overlays/1-node/talos-machineconfigs/controlplane.yaml`, `UserVolumeConfig` `longhorn0`;
+[how it got there](runbooks/nvme-storage-cutover.md)). The OS and etcd are on `sda`, so that disk
+and the data no longer fail together, but losing the NVMe loses the Longhorn volumes, the local
+restic repository and every WAL archive in the same event.
 
 What that leaves is the AWS copy: offsite RPO up to 48 hours (`RecoveryOffsiteStale`), and no
 point-in-time recovery -- PostgreSQL's 7-day PITR window (above) only reaches back through the WAL
