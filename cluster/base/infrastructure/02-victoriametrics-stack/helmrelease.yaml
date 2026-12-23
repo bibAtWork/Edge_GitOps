@@ -38,6 +38,28 @@ spec:
         kube-apiserver-burnrate.rules: {enabled: false}
         kube-apiserver-histogram.rules: {enabled: false}
         kube-apiserver-slos: {enabled: false}
+        # Alert-only groups. vmalert notifies nobody (notifier.blackhole); alerts
+        # live in Grafana. Groups with recording rules stay, for the dashboards.
+        general.rules: {enabled: false}
+        kube-state-metrics: {enabled: false}
+        kubernetes-apps: {enabled: false}
+        kubernetes-resources: {enabled: false}
+        kubernetes-storage: {enabled: false}
+        kubernetes-system: {enabled: false}
+        kubernetes-system-apiserver: {enabled: false}
+        kubernetes-system-controller-manager: {enabled: false}
+        kubernetes-system-kubelet: {enabled: false}
+        kubernetes-system-scheduler: {enabled: false}
+        node-network: {enabled: false}
+        vl-health: {enabled: false}
+        vlogs: {enabled: false}
+        vm-health: {enabled: false}
+        vmagent: {enabled: false}
+        vmalert: {enabled: false}
+        vmoperator: {enabled: false}
+        vmsingle: {enabled: false}
+        vt-health: {enabled: false}
+        vtraces: {enabled: false}
     vmsingle:
       enabled: true
       spec:
