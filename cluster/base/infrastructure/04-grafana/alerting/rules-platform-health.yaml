@@ -1116,9 +1116,8 @@ alerting:
           # every resource cannot scan every resource.
           #
           # So the absolute count cannot reach zero, and an alert that is
-          # always firing is one nobody reads -- the failure mode Agent.md
-          # records under "an alert that is always on". Its prescription is
-          # this: compare against the previous day so a known-bad baseline
+          # always firing is one nobody reads. So
+          # compare against the previous day so a known-bad baseline
           # cancels and only NEW findings fire. Same shape as
           # SeaweedFSUnreadableBackupObjects, for the same reason.
           #
