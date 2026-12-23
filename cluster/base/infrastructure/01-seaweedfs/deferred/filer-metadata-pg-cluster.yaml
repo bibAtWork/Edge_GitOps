@@ -46,7 +46,7 @@ spec:
   # Matches the StatefulSet being migrated from (postgres:16-alpine). A restore
   # into an older major fails outright, and pg_dump refuses to read a newer
   # server than itself.
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-bookworm@sha256:8a7000d4952e415cafc638a1d6c162f0aec904acbb250da4f8b43694a7b74877
 
   # Single instance: one node, so a second replica has nowhere to run and CNPG
   # would leave it permanently pending. Durability comes from the recovery
@@ -110,6 +110,8 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: recovery
+        # A new archive per major: the old one stays restorable.
+        serverName: filer-meta-pg-pg18
 
   bootstrap:
     initdb:
