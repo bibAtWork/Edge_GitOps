@@ -120,7 +120,7 @@ spec:
     # Allowing a port the host does not listen on costs nothing: it grants reach
     # to a closed port. What it buys is that a rollout of this policy cannot
     # take the Gateway down. The pods behind these ports keep their own
-    # policies -- allow-gateway-world-ingress governs what the proxy accepts,
+    # policies -- 28-envoy-gateway's govern what the Gateway proxy accepts,
     # and that is unchanged by anything here.
     - fromEntities:
         - world

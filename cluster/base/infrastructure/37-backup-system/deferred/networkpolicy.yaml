@@ -150,10 +150,8 @@ spec:
 # namespace), matching the same narrow, single-destination shape as
 # allow-seaweedfs-s3-egress and allow-vmsingle-egress above -- the least this
 # namespace's workflows' reachability needs to grow to make SSO work. No
-# ingress counterpart needed on the Gateway's own side: unlike Keycloak, its
-# ingress policy (10-network-policies/allow-gateway-world-ingress.yaml)
-# already allows fromEntities: [world, host, cluster], and "cluster" already
-# covers any in-cluster pod.
+# ingress counterpart needed on the Gateway's own side: its ingress policy
+# (28-envoy-gateway) already accepts in-cluster pods.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:

@@ -8,7 +8,6 @@ resources:
   - allow-cross-namespace-egress.yaml
   - allow-gateway-ingress.yaml
   - allow-monitoring-scrape-ingress.yaml
-  - allow-gateway-world-ingress.yaml
   - allow-dns.yaml
   - allow-dns-ingress.yaml
   - allow-seaweedfs-internal.yaml
@@ -17,6 +16,5 @@ resources:
   - allow-internet-egress-https.yaml
   - allow-coredns-egress.yaml
 
-  - allow-gateway-egress-to-cluster.yaml
   - allow-tailscale-egress.yaml
   - allow-application-otlp.yaml
