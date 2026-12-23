@@ -32,3 +32,23 @@ jobs:
           for key, release in (("TALOS_VERSION", "v1.15.0"), ("KUBERNETES_VERSION", "v1.38.0")):
               print("age", key, release, r.minor_line_age(key, release, now))
           EOF
+      - name: What the Talos scan covers
+        run: |
+          for v in v1.14.8 v1.15.0; do
+            curl -fsSL "https://github.com/siderolabs/talos/releases/download/$v/talos-amd64.spdx.json" -o /tmp/t.json
+            trivy sbom --quiet --format json --severity CRITICAL,HIGH --list-all-pkgs /tmp/t.json > /tmp/r.json
+            python3 - "$v" <<'EOF'
+          import json, sys
+          sbom = json.load(open("/tmp/t.json"))["packages"]
+          report = json.load(open("/tmp/r.json")).get("Results") or []
+          names = {p["Name"] for r in report for p in r.get("Packages") or []}
+          print("COVER", sys.argv[1], "sbom packages", len(sbom), "read by trivy", len(names),
+                [(r.get("Class"), r.get("Type"), len(r.get("Packages") or [])) for r in report])
+          for p in sbom:
+              if p["name"].lower() in ("linux", "kernel", "linux-kernel", "containerd", "runc"):
+                  print("COVER", sys.argv[1], "listed", p["name"], p.get("versionInfo"), "scanned", p["name"] in names)
+          for r in report:
+              for f in r.get("Vulnerabilities") or []:
+                  print("COVER", sys.argv[1], "finding", f["VulnerabilityID"], f["PkgName"], f.get("InstalledVersion"), f.get("FixedVersion"))
+          EOF
+          done
