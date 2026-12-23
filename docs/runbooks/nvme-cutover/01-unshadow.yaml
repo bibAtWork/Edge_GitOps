@@ -1,0 +1,18 @@
+# Cutover step A: stop hiding the NVMe and stop using its two old partitions, in one reboot.
+# Both at once: with no user volume configured, nothing mounts the August copy, so it cannot
+# surface, and the data stays where it is today, on the system SSD.
+# The running configuration lists the bind mount twice; this removes the whole list.
+machine:
+  kubelet:
+    extraMounts:
+      $patch: delete
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: seaweedfs
+$patch: delete
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: longhorn0
+$patch: delete
