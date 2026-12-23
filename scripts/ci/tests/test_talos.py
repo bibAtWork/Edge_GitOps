@@ -241,39 +241,53 @@ class MinorStep(unittest.TestCase):
         self.assertEqual(version_pins.minor_of(None), "")
 
 
-class TalosSupport(unittest.TestCase):
-    def ok(self, talos, kubernetes):
-        return version_pins.talos_support(talos, kubernetes)[0]
+def compatibility(low, high):
+    return (f'var MinimumKubernetesVersion = semver.MustParse("{low}.0")\n'
+            f'var MaximumKubernetesVersion = semver.MustParse("{high}.99")\n').encode()
 
-    def test_kubernetes_newer_than_the_talos_line_supports_fails(self):
-        ok, message = version_pins.talos_support("v1.14.8", "v1.38.0")
+
+class TalosSupport(unittest.TestCase):
+    def check(self, kubernetes, talos="v1.14.8", status=200, body=compatibility("1.32", "1.37")):
+        self.asked = []
+        return version_pins.talos_support(talos, kubernetes, lambda url: self.asked.append(url) or (status, body),
+                                          delay=0)
+
+    def test_kubernetes_newer_than_talos_states_fails(self):
+        ok, message = self.check("v1.38.0")
         self.assertFalse(ok)
         self.assertIn("1.32 to 1.37", message)
 
-    def test_kubernetes_older_than_the_talos_line_supports_fails(self):
-        self.assertFalse(self.ok("v1.14.8", "v1.31.0"))
+    def test_kubernetes_older_than_talos_states_fails(self):
+        self.assertFalse(self.check("v1.31.4")[0])
 
     def test_both_ends_of_the_range_pass(self):
-        self.assertTrue(self.ok("v1.14.8", "v1.32.0"))
-        self.assertTrue(self.ok("v1.14.8", "v1.37.4"))
-        self.assertTrue(self.ok("v1.15.0", "v1.38.0"))
+        self.assertTrue(self.check("v1.32.0")[0])
+        self.assertTrue(self.check("v1.37.9")[0])
 
-    def test_a_talos_line_without_a_row_fails(self):
-        ok, message = version_pins.talos_support("v1.16.0", "v1.37.0")
-        self.assertFalse(ok)
-        self.assertIn("No Kubernetes support range", message)
+    def test_the_range_is_read_from_the_pinned_release(self):
+        self.check("v1.38.0", talos="v1.15.2")
+        self.assertIn("/v1.15.2/pkg/machinery/compatibility/talos115/talos115.go", self.asked[0])
+
+    def test_an_unreachable_source_fails_after_retries(self):
+        for status in (None, 429, 503):
+            ok, message = self.check("v1.37.0", status=status, body=b"")
+            self.assertFalse(ok, status)
+            self.assertIn("Re-run", message)
+            self.assertEqual(len(self.asked), 3)
+
+    def test_a_missing_file_fails_without_retrying(self):
+        self.assertFalse(self.check("v1.37.0", status=404, body=b"")[0])
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_file_without_both_bounds_fails(self):
+        for body in (b"package talos114", b'var MaximumKubernetesVersion = semver.MustParse("1.37.99")'):
+            ok, message = self.check("v1.37.0", body=body)
+            self.assertFalse(ok)
+            self.assertIn("needs updating", message)
 
     def test_a_missing_pin_fails(self):
-        self.assertFalse(self.ok("", "v1.37.0"))
-        self.assertFalse(self.ok("v1.14.8", ""))
-
-    def test_another_kubernetes_major_fails(self):
-        self.assertFalse(self.ok("v1.14.8", "v2.35.0"))
-
-    def test_the_pins_in_the_repository_are_supported(self):
-        pins = version_pins.read_versions_env()
-        ok, message = version_pins.talos_support(pins["TALOS_VERSION"], pins["KUBERNETES_VERSION"])
-        self.assertTrue(ok, message)
+        self.assertFalse(self.check("")[0])
+        self.assertFalse(self.check("v1.37.0", talos="")[0])
 
 
 class Downgrade(unittest.TestCase):
