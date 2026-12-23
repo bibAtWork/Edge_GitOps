@@ -384,6 +384,8 @@ spec:
                   value: "{{inputs.parameters.dataset}}"
                 - name: cluster
                   value: "{{inputs.parameters.cluster}}"
+                - name: server-name
+                  value: "{{steps.backup.outputs.parameters.server-name}}"
                 - name: backup-id
                   value: "{{steps.backup.outputs.parameters.backup-id}}"
                 - name: archive-bucket
@@ -440,7 +442,7 @@ spec:
           - name: files
           - name: bytes
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -506,7 +508,7 @@ spec:
             valueFrom:
               path: /tmp/record.json
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -736,7 +738,7 @@ spec:
           duration: 30s
           factor: "2"
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |

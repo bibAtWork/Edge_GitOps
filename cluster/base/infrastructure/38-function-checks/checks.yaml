@@ -1,0 +1,266 @@
+# One block per application: what to ask, and permission for the prober to ask it. This is the
+# whole contract for a function check: no consumer of the result changes when a block is added.
+# The endpoints are the ones each application already answers for its own readiness, or, for
+# Keycloak, the discovery document of the realm users log in to (so a missing realm fails).
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-keycloak
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://keycloak.keycloak.svc/realms/homelab/.well-known/openid-configuration]
+      labels:
+        homelab_check: "true"
+        app: keycloak
+        target_namespace: keycloak
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: keycloak
+spec:
+  endpointSelector:
+    matchLabels:
+      app: keycloak
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-immich
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://immich-server.immich.svc:2283/api/server/ping]
+      labels:
+        homelab_check: "true"
+        app: immich
+        target_namespace: immich
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: immich
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: immich
+      app.kubernetes.io/name: server
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "2283"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-paperless
+  namespace: monitoring
+spec:
+  module: http_2xx_localhost
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://paperless-ngx.paperless.svc:8000/accounts/login/]
+      labels:
+        homelab_check: "true"
+        app: paperless
+        target_namespace: paperless
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: paperless
+spec:
+  endpointSelector:
+    matchLabels:
+      app: paperless-ngx
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-grafana
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://grafana.monitoring.svc/api/health]
+      labels:
+        homelab_check: "true"
+        app: grafana
+        target_namespace: monitoring
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: monitoring
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: grafana
+      app.kubernetes.io/name: grafana
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-zot
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://zot.zot.svc:5000/readyz]
+      labels:
+        homelab_check: "true"
+        app: zot
+        target_namespace: zot
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: zot
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/instance: zot
+      app.kubernetes.io/name: zot
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "5000"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-screener
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://screener-web.real-estate-screener.svc:3000/health/checks]
+      labels:
+        homelab_check: "true"
+        app: screener
+        target_namespace: real-estate-screener
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: real-estate-screener
+spec:
+  endpointSelector:
+    matchLabels:
+      app: screener-web
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-dagster
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://lakehouse-dagster.lakehouse.svc:3000/server_info]
+      labels:
+        homelab_check: "true"
+        app: dagster
+        target_namespace: lakehouse
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: lakehouse
+spec:
+  endpointSelector:
+    matchLabels:
+      app: lakehouse-dagster
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "3000"
+              protocol: TCP

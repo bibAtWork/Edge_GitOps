@@ -7,7 +7,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -52,8 +52,18 @@ WORKLOAD_REVERT_MERGE = True
 # exists (rollout_guard). The CronJob sets MAINTAINER_SCOPE; setting it back to "pilot" there is
 # the one-line way out.
 SCOPE = "pilot"
+# The broken-workload series around a merge. "report": log what it would have blocked and change
+# nothing. "enforce": nothing merges while something is broken, and a rollout that breaks something
+# new fails. "off": not read. Set by MAINTAINER_SIGNALS.
+SIGNALS = "off"
 REVIEW_LABEL = "human-review"
 REVIEW_MARKER = re.compile(r"^<!-- cluster-maintainer:human-review:(managed|operator) -->\n")
+# What a reader sees under each state marker, keyed by the marker's kind.
+STATE_NOTES = {
+    "rollout": "Cluster maintainer: merge requested, a cluster check follows it.",
+    "healthy": "Cluster maintainer: the cluster was healthy after the merge.",
+    "restored": "Cluster maintainer: the previous version is running again.",
+}
 NODE_EXPORTER = "cluster/base/infrastructure/35-node-exporter/helmrelease.yaml"
 EQUIVALENT_CHARTS = {"cluster/base/infrastructure/12-zot/operator/helmrelease.yaml": "zot"}
 CHART_VERSION_LINE = re.compile(r"[+-] {6}version: ((\d+)\.(\d+)\.(\d+))")
@@ -430,14 +440,6 @@ def classify(github, pr, base):
 
 
 REBASE_LABEL = "rebase"  # Renovate's own rebase request: it rebases and removes the label
-# Outcomes that only wait for CI or an attestation bound to the current target branch head.
-REFRESHABLE = {
-    "awaiting current CI and security approval",
-    "awaiting current CI and workload security attestation",
-    "awaiting current workload preflight",
-    "awaiting rebase onto the verified branch",
-    "review pending (equivalent chart render and current CI)",
-}
 
 
 def merge_candidate_diff(files):
@@ -453,11 +455,47 @@ def merge_candidate_diff(files):
     )
 
 
-def wants_rebase(pr, files):
-    """Another merge moved the target branch: attestations and strict checks need a fresh run on top of it."""
-    return (pr["mergeable_state"] == "behind" and not pr["draft"]
-            and REBASE_LABEL not in {label["name"] for label in pr["labels"]}
-            and merge_candidate_diff(files))
+# A rebased update whose checks are still running is about to merge. Rebasing another one now would
+# only make that second one stale again. Checks older than this are stuck, not running.
+IN_FLIGHT = timedelta(hours=2)
+
+
+def head_time(github, pr):
+    return datetime.strptime(commit(github, pr["head"]["sha"])["committer"]["date"],
+                             "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def behind_base(github, pr, base):
+    return github.request(f"{SOURCE}/compare/{base}...{pr['head']['sha']}")["behind_by"] > 0
+
+
+def checks_running(github, head):
+    runs = github.pages(f"{SOURCE}/commits/{head}/check-runs", "check_runs")
+    return any(run["status"] != "completed" for run in runs)
+
+
+def request_rebase(github, candidates, base, audit):
+    """Ask Renovate to rebase one stale update: the one that has waited longest since its last rebase.
+
+    Renovate only rebases on conflicts or on this label. Going by the age of the head commit takes
+    every update in turn, so one that can never merge cannot keep the others from being rebased.
+    """
+    if any(REBASE_LABEL in {label["name"] for label in pr["labels"]} for pr in candidates):
+        return
+    waiting = sorted(((head_time(github, pr), pr["number"], pr) for pr in candidates
+                      if trusted_origin(pr) and not pr["draft"] and not policy_hold(pr)),
+                     key=lambda item: item[:2])
+    for pushed, _, pr in reversed(waiting):
+        if behind_base(github, pr, base):
+            break
+        if utcnow() - pushed < IN_FLIGHT and checks_running(github, pr["head"]["sha"]):
+            return
+    for _, number, pr in waiting:
+        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        if merge_candidate_diff(files) and behind_base(github, pr, base):
+            github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
+            audit.record(number, pr["head"]["sha"], base, "rebase requested")
+            return
 
 
 def branch_head(github):
@@ -481,12 +519,17 @@ def commit(github, revision):
 
 
 def owner_comment(github, number, marker, create=False):
+    """Whether the owner's account recorded this state on the PR; with `create`, record it."""
     endpoint = f"{SOURCE}/issues/{number}/comments"
-    if any(item["user"]["login"].casefold() == OWNER.casefold() and item["body"] == marker
+    # The marker is the whole first line. Comments written before the visible note are the marker alone.
+    if any(item["user"]["login"].casefold() == OWNER.casefold()
+           and (item["body"] == marker or item["body"].startswith((marker + "\n", marker + "\r\n")))
            for item in github.pages(endpoint)):
         return True
     if create:
-        github.request(endpoint, {"body": marker})
+        # A marker is an HTML comment: on its own it renders as an empty comment.
+        kind = marker.split(":")[1]
+        github.request(endpoint, {"body": f"{marker}\n{STATE_NOTES[kind]}"})
     return False
 
 
@@ -506,10 +549,24 @@ def recoverable(files):
     return update if update and update.revertible else None
 
 
-def settle(github, pr, update, merged, baseline, audit):
+def new_breakage(before):
+    """What is broken now and was not before the merge; "sensors" when that cannot be known."""
+    now = rollout_guard.broken()
+    if now is None or before is None:
+        return ["sensors unreadable"]
+    return sorted(now - before)
+
+
+def settle(github, pr, update, merged, baseline, audit, before=None):
     """Judge a merge by the cluster's health: True verified, None inconclusive, False regressed."""
     number, head = pr["number"], pr["head"]["sha"]
-    verdict, unhealthy = rollout_guard.verify(merged, node_exporter.kube_get)
+    extra = (lambda: new_breakage(before)) if SIGNALS == "enforce" and before is not None else None
+    verdict, unhealthy = rollout_guard.verify(merged, node_exporter.kube_get, extra=extra)
+    if SIGNALS != "off":
+        found = new_breakage(before)
+        audit.record(number, head, merged,
+                     f"signals ({SIGNALS}): " + (f"new after merge: {', '.join(found[:5])}" if found
+                                                 else "nothing new after merge"), merged)
     if verdict:
         owner_comment(github, number, healthy_marker(merged), create=True)
         audit.record(number, head, merged, "rollout verified", merged)
@@ -858,9 +915,6 @@ def reconcile(github, audit, mode, feedback=None):
     candidates = list(github.pages(f"{pull}?state=open&base={quote(BRANCH, safe='')}"))
     if mode == "merge" and feedback and reconcile_recovery(github, candidates, base, audit):
         return
-    # One rebase at a time: each merge moves the base and invalidates every other attestation,
-    # so rebasing everything at once would only burn CI. A pending request counts as the one.
-    rebase_pending = any(REBASE_LABEL in {label["name"] for label in item["labels"]} for item in candidates)
     cluster_reading = functools.lru_cache(maxsize=None)(lambda path: node_exporter.kube_get(path))
     for candidate in candidates:
         if not trusted_origin(candidate):
@@ -894,12 +948,6 @@ def reconcile(github, audit, mode, feedback=None):
         if outcome:
             decisions[outcome] = decisions.get(outcome, 0) + 1
             audit.record(number, head, base, outcome if outcome != "eligible" else f"eligible ({mode})")
-        if mode == "merge" and outcome in REFRESHABLE and not rebase_pending:
-            fresh = github.request(f"{pull}/{number}")
-            if trusted_origin(fresh) and wants_rebase(fresh, list(github.pages(f"{SOURCE}/pulls/{number}/files"))):
-                github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
-                audit.record(number, head, base, "rebase requested")
-                rebase_pending = True
         if outcome != "eligible" or mode != "merge":
             continue
         current = github.request(f"{pull}/{number}")
@@ -918,9 +966,17 @@ def reconcile(github, audit, mode, feedback=None):
         workload = isinstance(version, WorkloadUpdate)
         cluster = version if isinstance(version, rollout_guard.ClusterUpdate) else None
         images, hold = None, ""
+        before = None
         if cluster:
             if blocker := rollout_guard.blockers(cluster, cluster_reading, utcnow()):
                 hold = f"waiting: {blocker}"
+            elif SIGNALS != "off":
+                before = rollout_guard.broken()
+                found = ["sensors unreadable"] if before is None else sorted(before)
+                if found and SIGNALS == "enforce":
+                    hold = f"waiting: broken workloads: {', '.join(found[:5])}"
+                elif found:
+                    audit.record(number, head, base, f"signals (report): would have blocked: {', '.join(found[:5])}")
         else:
             images = (approved_rollout.snapshot(version, base) if workload
                       else node_exporter.snapshot(base, chart.before, chart.profile) if chart
@@ -959,11 +1015,16 @@ def reconcile(github, audit, mode, feedback=None):
             continue
         if not merged.get("merged"):
             raise APIError("GitHub did not accept the merge")
+        others = [item for item in candidates if item["number"] != number]
         if cluster:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
-            if settle(github, current, cluster, merged["sha"], base, audit) is False:
+            verdict = settle(github, current, cluster, merged["sha"], base, audit, before)
+            if verdict is False:
                 raise APIError("The cluster did not stay healthy after the merge")
-        elif version:
+            if verdict:
+                request_rebase(github, others, merged["sha"], audit)
+            return
+        if version:
             audit.record(number, head, base, "merged (rollout pending)", merged["sha"])
             verified = (approved_rollout.verify_rollout(version, merged["sha"]) if workload
                         else node_exporter.verify_rollout(merged["sha"], chart.after, images,
@@ -981,7 +1042,11 @@ def reconcile(github, audit, mode, feedback=None):
             audit.record(number, head, base, "rollout verified", merged["sha"])
         else:
             audit.record(number, head, base, "merged (CI-only pilot)", merged["sha"])
+        request_rebase(github, others, merged["sha"], audit)
         return
+
+    if mode == "merge":
+        request_rebase(github, candidates, base, audit)
 
     for number in audit.entries.keys() - seen:
         draft = audit.entries[number]
@@ -1008,10 +1073,13 @@ def main():
     mode = os.environ.get("MAINTAINER_MODE", "audit")
     repository_token = os.environ.get("REPOSITORY_TOKEN")
     project = os.environ.get("MAINTAINER_PROJECT")
-    global SCOPE
+    global SCOPE, SIGNALS
     try:
         SCOPE = os.environ.get("MAINTAINER_SCOPE", "pilot")
         if SCOPE not in {"pilot", "non-major"}:
+            raise ValueError
+        SIGNALS = os.environ.get("MAINTAINER_SIGNALS", "off")
+        if SIGNALS not in {"off", "report", "enforce"}:
             raise ValueError
         if mode not in {"audit", "review", "merge"} or (mode != "audit" and not repository_token):
             raise ValueError

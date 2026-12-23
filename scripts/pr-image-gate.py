@@ -24,7 +24,8 @@ same kind of event.
 Three sources are resolved, because no single one covers everything:
 
   static     -- what this repository writes: `image:` scalars in plain
-                manifests, and {registry?, repository, tag} mappings in values.
+                manifests (`imageName:` in CloudNativePG clusters), and
+                {registry?, repository, tag} mappings in values.
   rendered   -- what the chart actually produces, via `helm template` at the
                 pinned chart version with our own values applied. This is the
                 only source that sees an image we never mention.
@@ -120,6 +121,18 @@ def _is_set(v: Any) -> bool:
 
 # ── Static extraction ──────────────────────────────────────────────────────────
 
+# The keys that name a whole image reference. CloudNativePG spells it imageName, and reading only
+# `image` let every PostgreSQL update merge with no scan at all.
+IMAGE_KEYS = ("image", "imageName")
+
+
+def image_value(key: Any, value: Any) -> Optional[str]:
+    """The image a key names, or None."""
+    if key == "image" and isinstance(value, dict):
+        # An image volume (CloudNativePG extensions) spells it image.reference.
+        value = value.get("reference")
+    return value.strip() if key in IMAGE_KEYS and _is_set(value) else None
+
 def _walk(node: Any, path: str, out: Dict[str, str], tags: Dict[str, str]) -> None:
     if isinstance(node, dict):
         repo = node.get("repository")
@@ -141,8 +154,9 @@ def _walk(node: Any, path: str, out: Dict[str, str], tags: Dict[str, str]) -> No
             child = f"{path}.{k}" if path else str(k)
             # `image: repo:tag` as a scalar -- plain manifests, and one
             # HelmRelease values can also hold a scalar image reference.
-            if k == "image" and _is_set(v) and ("/" in v or ":" in v):
-                out[child] = v.strip()
+            found = image_value(k, v)
+            if found and ("/" in found or ":" in found):
+                out[child] = found
             else:
                 _walk(v, child, out, tags)
     elif isinstance(node, list):
@@ -213,8 +227,9 @@ def helm_repositories(ref: str) -> Dict[str, Tuple[str, bool]]:
 def _collect_rendered(node: Any, out: set) -> None:
     if isinstance(node, dict):
         for k, v in node.items():
-            if k == "image" and _is_set(v):
-                out.add(v.strip())
+            found = image_value(k, v)
+            if found:
+                out.add(found)
             else:
                 _collect_rendered(v, out)
     elif isinstance(node, list):
@@ -382,7 +397,7 @@ def patch_version(raw: Optional[str], path: str) -> Optional[Tuple[int, int, int
     if path.endswith((".image", ".imageName")):
         repo, raw = split_ref(raw.split("@", 1)[0])
         if repo.endswith("cloudnative-pg/postgresql"):
-            match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-bookworm))?", raw)
+            match = re.fullmatch(r"(\d+)\.(\d+)(?:-(minimal-(?:bookworm|trixie)))?", raw)
             if match:
                 return (int(match.group(1)), 0, int(match.group(2)),
                         match.group(3) or "", 0)
@@ -399,9 +414,13 @@ def vectorchord_version(raw: Optional[str]) -> Optional[Tuple[int, int, int, int
     if not raw:
         return None
     repo, tag = split_ref(raw.split("@", 1)[0])
-    if not repo.endswith("tensorchord/cloudnative-vectorchord"):
+    if repo.endswith("tensorchord/cloudnative-vectorchord"):
+        match = re.fullmatch(r"(\d+)-(\d+)\.(\d+)\.(\d+)", tag)
+    elif repo.endswith("tensorchord/vchord-scratch"):
+        # The extension alone: pg18-v1.1.1.
+        match = re.fullmatch(r"pg(\d+)-v(\d+)\.(\d+)\.(\d+)", tag)
+    else:
         return None
-    match = re.fullmatch(r"(\d+)-(\d+)\.(\d+)\.(\d+)", tag)
     return tuple(map(int, match.groups())) if match else None
 
 

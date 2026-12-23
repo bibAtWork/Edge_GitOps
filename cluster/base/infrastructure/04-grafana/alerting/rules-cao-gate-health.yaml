@@ -60,6 +60,59 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+          - uid: cao-sre-fredy-review-failing
+            title: CaoSreFredyReviewFailing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 3600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  # The review gate runs once a day and skips a day it cannot
+                  # finish, so two failures in a row is two days without a review.
+                  expr: max(cao_sre_fredy_review_consecutive_failures)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [1]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # No series until the gate has run once; CaoSreGatesStale does not
+            # cover this daily flow, so a missing pod shows up there instead.
+            noDataState: OK
+            execErrState: Error
+            for: 0m
+            annotations:
+              summary: The daily Fredy upstream review has failed two days in a row
+              description: >-
+                The fredy-review gate could not compare the latest upstream
+                release with the reviewed one. The reason is the error name in
+                /home/cao/fredy-review/status.json in the cao-sre pod. Until it
+                works, upstream changes to the screener's providers are not
+                reviewed.
+            labels:
+              severity: warning
+            isPaused: false
           - uid: cao-sre-needs-review
             title: CaoSreNeedsReview
             condition: B

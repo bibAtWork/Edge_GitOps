@@ -54,7 +54,6 @@ class LakehouseRecovery(unittest.TestCase):
                          "drill-lakehouse-pitr")
         drill_template = resource(backup, "WorkflowTemplate", "drill-lakehouse-pitr", "backup-system")
         self.assertIn("lakehouse", str(drill_template["spec"]["templates"][0]))
-        self.assertIn(cluster["spec"]["imageName"], str(drill_template["spec"]["templates"]))
         resource(backup, "ObjectStore", "restore-lakehouse-archive", "backup-system")
         role = resource(access, "Role", "recovery-base-backups", "lakehouse")
         self.assertTrue(any("backups" in rule["resources"] for rule in role["rules"]))

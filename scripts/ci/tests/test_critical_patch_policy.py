@@ -88,6 +88,11 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         # A new digest of the same release is not a major step.
         after["spec"]["imageName"] = image + "@sha256:new"
         self.assertEqual(self.changes(file, before, after), [])
+        # Releases are read on the newer Debian too.
+        trixie = "ghcr.io/cloudnative-pg/postgresql:18.6-minimal-trixie"
+        before["spec"]["imageName"] = trixie + "@sha256:old"
+        after["spec"]["imageName"] = trixie.replace("18.6", "18.7") + "@sha256:new"
+        self.assertEqual(self.changes(file, before, after), [])
 
     def test_only_an_admin_talos_major_requires_review(self):
         file = "bootstrap/ansible/group_vars/all.yml"

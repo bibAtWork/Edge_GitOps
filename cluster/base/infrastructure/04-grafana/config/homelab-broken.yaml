@@ -1,0 +1,90 @@
+# The one definition of "broken" in this cluster.
+#
+# Every sensor below records into the same series, `homelab:broken`, with the same three labels:
+# namespace, target and signal. The alert that pages, the merge gate and any investigator read
+# that series and nothing else. A new kind of failure is one more rule here; no consumer changes,
+# and no application is named anywhere.
+#
+# A window alone does not mean "for that long": a series born a minute ago satisfies
+# `min_over_time(...[10m])` at once, so every rollout would look broken. Each sensor therefore
+# also asks that the condition already held one window ago (`offset`).
+#
+# `homelab:sensors_up` is the heartbeat: without it, an empty `homelab:broken` could mean that
+# the rules are not being evaluated, and readers must treat its absence as "unknown".
+#
+# The windows were run against the previous seven days before they went in: no restart episode,
+# two ten-minute crash loops, one pod not ready (for 94 hours), nine short Pending episodes.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: homelab-broken
+  namespace: monitoring
+spec:
+  groups:
+    - name: homelab-broken
+      interval: 1m
+      rules:
+        - record: homelab:sensors_up
+          expr: vector(1)
+
+        - record: homelab:broken
+          labels:
+            signal: restarting
+          expr: >-
+            group by (namespace, target) (label_replace(
+              increase(kube_pod_container_status_restarts_total[15m]) > 3,
+              "target", "$1", "pod", "(.*)"))
+
+        - record: homelab:broken
+          labels:
+            signal: waiting
+          expr: >-
+            group by (namespace, target) (label_replace(
+              (min_over_time(kube_pod_container_status_waiting_reason{reason=~"CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError"}[10m]) > 0)
+              and on (namespace, pod) (kube_pod_container_status_waiting_reason{reason=~"CrashLoopBackOff|ImagePullBackOff|ErrImagePull|CreateContainerConfigError"} offset 10m > 0),
+              "target", "$1", "pod", "(.*)"))
+
+        # Only pods a Deployment, StatefulSet or DaemonSet keeps running. Job pods are never
+        # "ready" for long and are judged by their Job instead.
+        - record: homelab:broken
+          labels:
+            signal: not-ready
+          expr: >-
+            group by (namespace, target) (label_replace(
+              (max_over_time(kube_pod_status_ready{condition="true"}[10m]) == 0)
+              and on (namespace, pod) (kube_pod_status_ready{condition="true"} offset 10m == 0)
+              and on (namespace, pod) (min_over_time(kube_pod_status_phase{phase="Running"}[10m]) == 1)
+              and on (namespace, pod) (max_over_time(kube_pod_owner{owner_kind=~"ReplicaSet|StatefulSet|DaemonSet"}[10m])),
+              "target", "$1", "pod", "(.*)"))
+
+        - record: homelab:broken
+          labels:
+            signal: pending
+          expr: >-
+            group by (namespace, target) (label_replace(
+              (min_over_time(kube_pod_status_phase{phase="Pending"}[15m]) == 1)
+              and on (namespace, pod) (kube_pod_status_phase{phase="Pending"} offset 15m == 1)
+              and on (namespace, pod) (max_over_time(kube_pod_owner{owner_kind=~"ReplicaSet|StatefulSet|DaemonSet"}[15m])),
+              "target", "$1", "pod", "(.*)"))
+
+        # A Job that failed within the last hour. The merge worker's own runs are left out: a
+        # failed verification must not count against the next one.
+        - record: homelab:broken
+          labels:
+            signal: job-failed
+          expr: >-
+            group by (namespace, target) (label_replace(
+              (kube_job_status_failed{reason!="", namespace!="cluster-maintainer"} > 0)
+              and on (namespace, job_name) (time() - kube_job_created < 3600),
+              "target", "$1", "job_name", "(.*)"))
+
+        # A declared function check that fails (38-function-checks).
+        - record: homelab:broken
+          labels:
+            signal: function
+          expr: >-
+            group by (namespace, target) (label_replace(label_replace(
+              (max_over_time(probe_success{homelab_check="true"}[5m]) == 0)
+              and on (instance) (probe_success{homelab_check="true"} offset 5m == 0),
+              "target", "$1", "app", "(.*)"),
+              "namespace", "$1", "target_namespace", "(.*)"))

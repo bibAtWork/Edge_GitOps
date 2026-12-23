@@ -13,7 +13,9 @@ metadata:
 spec:
   schedule: "*/15 * * * *"
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 8
+  # A day of runs at this schedule. The decision log lives only in these Jobs' pods, and judging
+  # report mode needs the lines from the night.
+  successfulJobsHistoryLimit: 96
   failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
@@ -45,6 +47,9 @@ spec:
                 # merging only the diffs with a check of their own.
                 - name: MAINTAINER_SCOPE
                   value: non-major
+                # "report": log what the broken-workload series would have blocked. "enforce": block it.
+                - name: MAINTAINER_SIGNALS
+                  value: report
                 - name: MAINTAINER_PROJECT
                   value: ""
                 - name: PROJECT_TOKEN
@@ -97,6 +102,15 @@ spec:
           rules:
             dns:
               - matchName: api.github.com
+              - matchName: vmsingle-vmstack-victoria-metrics-k8s-stack.monitoring.svc.cluster.local
+    # The broken-workload series (rollout_guard.broken).
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: vmsingle
+      toPorts:
+        - ports:
+            - {port: "8428", protocol: TCP}
     - toFQDNs:
         - matchName: api.github.com
       toPorts:

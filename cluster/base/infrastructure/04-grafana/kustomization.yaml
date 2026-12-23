@@ -50,3 +50,4 @@ configMapGenerator:
       - alerting/rules-cao-gate-health.yaml
       - alerting/rules-platform-health.yaml
       - alerting/rules-listing-notifications.yaml
+      - alerting/rules-workload-health.yaml

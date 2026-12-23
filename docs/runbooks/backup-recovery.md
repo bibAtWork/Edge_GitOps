@@ -213,7 +213,7 @@ spec:
   securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000}
   containers:
     - name: helper
-      image: docker.io/library/alpine:3.24
+      image: docker.io/library/alpine:3.25
       command: ["sleep", "3600"]
       resources: {limits: {memory: 128Mi}}
       securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
@@ -258,8 +258,17 @@ runbook can become stale after Renovate updates the cluster:
 | Dataset | Source | Database, owner | Restore requirement |
 |---|---|---|---|
 | `keycloak-db` | `keycloak/keycloak-pg` | `keycloak`, `keycloak` | Use source `spec.imageName` |
-| `immich-db` | `immich/immich-pg` | `immich`, `immich` | Use source `spec.imageName` and `postgresql: {shared_preload_libraries: [vchord.so]}` |
+| `immich-db` | `immich/immich-pg` | `immich`, `immich` | Use source `spec.imageName`, `spec.postgresql.shared_preload_libraries` and `spec.postgresql.extensions` |
 | `filer-db` | `seaweedfs/filer-meta-pg` | `seaweedfs_filer`, `seaweedfs` | Use source `spec.imageName` |
+
+**2026-12-23, PostgreSQL 18:** all five clusters moved to PostgreSQL 18 on Debian 13, each with a new
+archive (`postgres/<cluster>-pg18/`). A point or archive from before that date restores only on the
+image it was taken with:
+
+| Cluster | Image before | Archive before |
+|---|---|---|
+| `immich-pg` | `ghcr.io/tensorchord/cloudnative-vectorchord:17-1.1.1` | `postgres/immich-pg/` |
+| the other four | `ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3` | `postgres/<cluster>/` |
 
 The installed `vchord` extension can lag the image. After restoring Immich, inspect
 `pg_extension.extversion`; when updating VectorChord, run `VACUUM (ANALYZE)` on
@@ -305,7 +314,7 @@ spec:
         name: barman-cloud.cloudnative-pg.io
         parameters:
           barmanObjectName: restore-archive
-          serverName: keycloak-pg    # the source cluster
+          serverName: keycloak-pg    # the source's plugin serverName; its name if it sets none
 EOF
 kubectl wait clusters.postgresql.cnpg.io -n backup-system restore-keycloak --for=condition=Ready --timeout=30m
 kubectl exec -n backup-system restore-keycloak-1 -c postgres -- psql -U postgres -d keycloak -c 'select count(*) from realm'
@@ -544,6 +553,7 @@ which carries the actual steps.
 | [`drill-filer-aws.yaml`](recovery/drill-filer-aws.yaml) | route C end to end: `filer-db` from AWS, staged in the vault, recovered into a scratch cluster, checked, the staged copy removed |
 | [`drill-pitr.yaml`](recovery/drill-pitr.yaml) | route A: Keycloak thirty minutes back, from the live archive |
 | [`drill-keycloak-aws.yaml`](recovery/drill-keycloak-aws.yaml) | route C for Keycloak: its newest remotely verified database point from AWS, staged in the vault, recovered into a scratch cluster and checked against the policy's realm/user/client minimums |
+| [`drill-cnpg-aws.yaml`](recovery/drill-cnpg-aws.yaml) | route C for any CNPG database, by hand: set `dataset`; the two drills above run the same restore on a schedule |
 
 ```bash
 kubectl create -f docs/runbooks/recovery/drill-filer-aws.yaml

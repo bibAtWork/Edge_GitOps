@@ -25,4 +25,5 @@ resources:
   - ../infrastructure/32-longhorn/deferred
   - ../infrastructure/33-cloudnative-pg/deferred
   - ../infrastructure/37-backup-system/deferred
+  - ../infrastructure/38-function-checks
   - ../applications/config

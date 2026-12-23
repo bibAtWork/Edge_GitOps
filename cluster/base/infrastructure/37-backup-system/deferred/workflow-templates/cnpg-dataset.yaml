@@ -12,6 +12,13 @@
 #                    and run the policy's restore-checks against it. This is the
 #                    path a total-loss recovery takes: from restic outward.
 #
+# Image, extensions and the archive's server name are read from the source
+# Cluster, never written here: a major upgrade changes all of them at once.
+# The staged copy is filed under the cluster's name whatever the archive calls
+# it, so a restore finds it the same way before and after.
+#
+# recover-scratch-cluster and restore-checks also serve drill-cnpg-aws.
+#
 # Scratch clusters and scratch archives are named after the run (rpc-<uid8>-*)
 # and removed by the recovery point's exit handler, whatever happened.
 #
@@ -53,6 +60,9 @@ spec:
           - name: end-wal
             valueFrom:
               path: /tmp/out/end-wal
+          - name: server-name
+            valueFrom:
+              path: /tmp/out/server-name
       activeDeadlineSeconds: 3600
       volumes:
         - name: tmp
@@ -67,6 +77,10 @@ spec:
             CL="{{inputs.parameters.cluster}}"
             B="rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
             mkdir -p /tmp/out
+            # The directory this cluster archives into: its own name, unless the
+            # plugin is given another one, as after a major upgrade.
+            SERVER="$(kubectl get clusters.postgresql.cnpg.io -n "$NS" "$CL" -o jsonpath='{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
+            echo "${SERVER:-$CL}" > /tmp/out/server-name
             kubectl create -f - > /dev/null 2> /tmp/create.err <<EOF || { grep -v AlreadyExists /tmp/create.err | grep -q . && { cat /tmp/create.err; exit 1; }; true; }
             apiVersion: postgresql.cnpg.io/v1
             kind: Backup
@@ -132,6 +146,7 @@ spec:
         parameters:
           - name: dataset
           - name: cluster
+          - name: server-name
           - name: archive-bucket
           - name: backup-id
           - name: begin-wal
@@ -160,24 +175,25 @@ spec:
           emptyDir: {}
       initContainers:
         - name: fetch
-          image: docker.io/rclone/rclone:1.76.0
+          image: docker.io/rclone/rclone:1.76.1
           command: ["/bin/sh", "-c"]
           args:
             - |
               set -eu
-              SRV="{{inputs.parameters.cluster}}"
+              CL="{{inputs.parameters.cluster}}"
+              SRV="{{inputs.parameters.server-name}}"
               BUCKET="{{inputs.parameters.archive-bucket}}"
               if [ "$BUCKET" = '-' ]; then BUCKET=recovery; fi
               ID="{{inputs.parameters.backup-id}}"
               BEGIN="{{inputs.parameters.begin-wal}}"
               END="{{inputs.parameters.end-wal}}"
               SRC="local:$BUCKET/postgres/$SRV"
-              mkdir -p "/stage/$SRV"
+              mkdir -p "/stage/$CL"
               # Base backups can be multi-gigabyte objects. Bound rclone's
               # concurrent buffers so the fetch init container stays below its limit.
-              rclone copy --transfers 1 --checkers 2 "$SRC/base/$ID" "/stage/$SRV/base/$ID"
-              [ -s "/stage/$SRV/base/$ID/backup.info" ] || { echo "base backup $ID has no backup.info in the archive"; exit 1; }
-              ls "/stage/$SRV/base/$ID" | grep -q '^data\.tar' || { echo "base backup $ID has no data tar in the archive"; exit 1; }
+              rclone copy --transfers 1 --checkers 2 "$SRC/base/$ID" "/stage/$CL/base/$ID"
+              [ -s "/stage/$CL/base/$ID/backup.info" ] || { echo "base backup $ID has no backup.info in the archive"; exit 1; }
+              ls "/stage/$CL/base/$ID" | grep -q '^data\.tar' || { echo "base backup $ID has no data tar in the archive"; exit 1; }
               # The WAL that makes the base backup consistent: every segment from
               # its first to its last, its backup label, and the timeline
               # histories. Segment names are fixed-width hex, so within a
@@ -192,8 +208,8 @@ spec:
               ' /tmp/wals > /tmp/files
               N="$(grep -c -v -e history -e backup /tmp/files || true)"
               [ "$N" -ge 1 ] || { echo "no WAL between $BEGIN and $END in the archive"; exit 1; }
-              rclone copy --transfers 1 --checkers 2 --files-from /tmp/files "$SRC" "/stage/$SRV"
-              echo "staged base backup $ID and $N WAL segment(s) from $BEGIN to $END"
+              rclone copy --transfers 1 --checkers 2 --files-from /tmp/files "$SRC" "/stage/$CL"
+              echo "staged base backup $ID and $N WAL segment(s) from $BEGIN to $END of server $SRV"
           env:
             - name: HOME
               value: /tmp
@@ -365,6 +381,10 @@ spec:
                   value: "{{inputs.parameters.cluster}}"
                 - name: backup-id
                   value: "{{inputs.parameters.backup-id}}"
+                - name: scratch
+                  value: "rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+                - name: object-store
+                  value: recovery-restore
         - - name: checks
             template: restore-checks
             arguments:
@@ -373,6 +393,8 @@ spec:
                   value: "{{inputs.parameters.dataset}}"
                 - name: database
                   value: "{{steps.recover.outputs.parameters.database}}"
+                - name: scratch
+                  value: "rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
 
     # restic -> a scratch archive in the local bucket, where the scratch cluster's
     # recovery reads it. --verify re-reads every restored file against its blob
@@ -433,7 +455,7 @@ spec:
               drop:
                 - ALL
       container:
-        image: docker.io/rclone/rclone:1.76.0
+        image: docker.io/rclone/rclone:1.76.1
         command: ["/bin/sh", "-c"]
         args:
           - |
@@ -482,10 +504,12 @@ spec:
             drop:
               - ALL
 
-    # A scratch cluster in backup-system, recovered from the scratch archive at
+    # A scratch cluster in backup-system, recovered from a scratch archive at
     # the first consistent point after the base backup (targetImmediate): what is
-    # proven is that backup, not whatever WAL came later. Same image and preload
-    # libraries as the source, so extensions that need them load as they do there.
+    # proven is that backup, not whatever WAL came later. Same image, preload
+    # libraries and extension images as the source, so extensions load as they
+    # do there. The object store says where the scratch archive lies: the local
+    # bucket for a recovery point, the AWS vault for drill-cnpg-aws.
     - name: recover-scratch-cluster
       retryStrategy:
         limit: 2
@@ -500,6 +524,8 @@ spec:
           - name: namespace
           - name: cluster
           - name: backup-id
+          - name: scratch
+          - name: object-store
       outputs:
         parameters:
           - name: image
@@ -521,13 +547,14 @@ spec:
             NS="{{inputs.parameters.namespace}}"
             CL="{{inputs.parameters.cluster}}"
             ID="{{inputs.parameters.backup-id}}"
-            S="rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+            S="{{inputs.parameters.scratch}}"
             mkdir -p /tmp/out
             get() { kubectl get clusters.postgresql.cnpg.io -n "$NS" "$CL" -o jsonpath="$1"; }
             IMAGE="$(get '{.spec.imageName}')"
             DB="$(get '{.spec.bootstrap.initdb.database}')"
             SIZE="$(get '{.spec.storage.size}')"
             PRELOAD="$(get '{.spec.postgresql.shared_preload_libraries}')"
+            EXTENSIONS="$(get '{.spec.postgresql.extensions}')"
             [ -n "$IMAGE" ] && [ -n "$DB" ] && [ -n "$SIZE" ] || { echo "cannot read image, database or size of $NS/$CL"; exit 1; }
             # Created if missing, never re-applied: a re-run after a kill finds the
             # cluster the first run made, and this identity may not patch it.
@@ -537,6 +564,8 @@ spec:
             metadata:
               name: $S
               namespace: backup-system
+              labels:
+                recovery-scratch: "true"
             spec:
               imageName: $IMAGE
               instances: 1
@@ -545,6 +574,7 @@ spec:
               enableSuperuserAccess: true
               postgresql:
                 shared_preload_libraries: ${PRELOAD:-[]}
+                extensions: ${EXTENSIONS:-[]}
               # local-path, not longhorn: this cluster's longhorn classes are
               # all Retain, so every scratch cluster left its volume behind
               # (four leaked in testing, 2026-09-13). local-path is Delete,
@@ -569,7 +599,7 @@ spec:
                   plugin:
                     name: barman-cloud.cloudnative-pg.io
                     parameters:
-                      barmanObjectName: recovery-restore
+                      barmanObjectName: {{inputs.parameters.object-store}}
                       serverName: $S
             EOF
             if ! kubectl wait clusters.postgresql.cnpg.io -n backup-system "$S" --for=condition=Ready --timeout=1800s; then
@@ -617,6 +647,7 @@ spec:
         parameters:
           - name: dataset
           - name: database
+          - name: scratch
       outputs:
         parameters:
           - name: verified
@@ -627,14 +658,14 @@ spec:
         - name: tmp
           emptyDir: {}
       container:
-        image: docker.io/library/postgres:17-alpine
+        image: docker.io/library/postgres:17.12-alpine
         command: ["/bin/sh", "-c"]
         args:
           - |
             set -eu
             DS="{{inputs.parameters.dataset}}"
             DB="{{inputs.parameters.database}}"
-            S="rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
+            S="{{inputs.parameters.scratch}}"
             mkdir -p /tmp/out
             sed 's/#.*//' /policy/restore-checks | awk -v ds="$DS" '$1 == ds' > /tmp/checks
             [ -s /tmp/checks ] || { echo "no restore-checks for $DS in the policy; refusing to call the restore proven"; exit 1; }
@@ -654,7 +685,7 @@ spec:
           - name: PGPASSWORD
             valueFrom:
               secretKeyRef:
-                name: "rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}-superuser"
+                name: "{{inputs.parameters.scratch}}-superuser"
                 key: password
         volumeMounts:
           - name: tmp
