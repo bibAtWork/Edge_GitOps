@@ -1,7 +1,7 @@
 # Backlog
 
-Open work, verified against the repository and cluster on **2026-09-28**. Priorities
-are maintainability, efficiency, then security. Completed work belongs in commit
+Open work. Check an item against the repository and cluster before acting on it.
+Priorities are maintainability, efficiency, then security. Completed work belongs in commit
 and PR history, architecture decisions and runbooks, rather than this list.
 Remove an item when its completion criterion is met; record verification in its PR.
 
