@@ -3,7 +3,7 @@
 import importlib.util
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -97,6 +97,62 @@ class ClassifyTest(NonMajor):
         self.assertFalse(worker.merge_candidate_diff(LONGHORN))
         self.now.return_value = NIGHT
         self.assertTrue(worker.merge_candidate_diff(LONGHORN))
+
+
+class NightSlotTest(NonMajor):
+    """Who is rebased while the night window is open. #7 is Longhorn (night only), #9 is not."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = self.patched(worker, "utcnow", return_value=NIGHT)
+        self.patched(worker, "policy_hold", return_value=None)
+        self.pushed, self.behind = {}, {}
+        self.github = Mock()
+        self.github.request.side_effect = self.request
+        self.github.pages.side_effect = lambda path, collection=None: (
+            [] if path.endswith("/check-runs") else {7: LONGHORN, 9: CERT}[int(path.split("/")[-2])])
+
+    def candidate(self, number, hours_ago, behind=True):
+        head = f"{number:040x}"
+        self.pushed[head] = self.now.return_value - timedelta(hours=hours_ago)
+        self.behind[head] = behind
+        pr = renovate_pr()
+        return pr | {"number": number, "head": pr["head"] | {"sha": head}}
+
+    def request(self, path, payload=None, method=None):
+        if "/git/commits/" in path:
+            when = self.pushed[path.rsplit("/", 1)[1]]
+            return {"committer": {"date": when.strftime("%Y-%m-%dT%H:%M:%SZ")}}
+        if "/compare/" in path:
+            return {"behind_by": 1 if self.behind[path.rsplit(".", 1)[1]] else 0}
+        return {}
+
+    def asked(self, *candidates):
+        self.github.request.reset_mock()
+        worker.request_rebase(self.github, list(candidates), BASE, Mock())
+        return [int(c.args[0].split("/")[-2]) for c in self.github.request.call_args_list
+                if c.args[0].endswith("/labels")]
+
+    def test_a_night_update_goes_first_although_another_waited_longer(self):
+        self.assertEqual(self.asked(self.candidate(9, 30), self.candidate(7, 3)), [7])
+
+    def test_tonights_rebase_keeps_the_branch_until_the_window_closes(self):
+        # Its checks are done; rebasing #9 would let it merge and move the base under #7.
+        self.assertEqual(self.asked(self.candidate(9, 30), self.candidate(7, 0.5, behind=False)), [])
+        self.now.return_value = NIGHT.replace(hour=2, minute=30)
+        self.assertEqual(self.asked(self.candidate(9, 30), self.candidate(7, 1.5, behind=False)), [])
+
+    def test_an_older_rebase_does_not_hold_the_others(self):
+        self.assertEqual(self.asked(self.candidate(9, 30), self.candidate(7, 24, behind=False)), [9])
+
+    def test_after_the_last_rebase_time_only_others_are_rebased(self):
+        self.now.return_value = NIGHT.replace(hour=2, minute=0)
+        self.assertEqual(self.asked(self.candidate(9, 3), self.candidate(7, 30)), [9])
+
+    def test_by_day_nothing_is_held_and_no_night_update_is_rebased(self):
+        self.now.return_value = NOON
+        self.assertEqual(self.asked(self.candidate(9, 3), self.candidate(7, 0.5, behind=False)), [9])
+        self.assertEqual(self.asked(self.candidate(7, 30)), [])
 
 
 class MergeTest(NonMajor):

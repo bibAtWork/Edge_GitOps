@@ -442,13 +442,20 @@ def classify(github, pr, base):
 REBASE_LABEL = "rebase"  # Renovate's own rebase request: it rebases and removes the label
 
 
+def window_bound(files):
+    """True for a diff this maintainer merges only in the night window."""
+    if SCOPE != "non-major" or not files or any(entry["status"] != "modified" for entry in files):
+        return False
+    update = rollout_guard.describe(files)
+    return bool(update and update.window)
+
+
 def merge_candidate_diff(files):
     """True when the diff is one this maintainer could ever merge, so a fresh CI run is worth its cost."""
     if SCOPE == "non-major":
         if not files or any(entry["status"] != "modified" for entry in files):
             return False
-        update = rollout_guard.describe(files)
-        return not (update and update.window) or rollout_guard.may_rebase(utcnow())
+        return not window_bound(files) or rollout_guard.may_rebase(utcnow())
     return bool(files) and bool(
         workload_update(files) or ci_only_update(files) or equivalent_chart(files)
         or {entry["filename"] for entry in files} == {NODE_EXPORTER}
@@ -479,6 +486,10 @@ def request_rebase(github, candidates, base, audit):
 
     Renovate only rebases on conflicts or on this label. Going by the age of the head commit takes
     every update in turn, so one that can never merge cannot keep the others from being rebased.
+
+    In the night window a window-bound update goes first, and once rebased it keeps the branch
+    to itself until it merges or the window closes: any other merge would move the base under it.
+    It keeps it only as long as that rebase is tonight's, so one that fails cannot do so for good.
     """
     if any(REBASE_LABEL in {label["name"] for label in pr["labels"]} for pr in candidates):
         return
@@ -490,8 +501,14 @@ def request_rebase(github, candidates, base, audit):
             break
         if utcnow() - pushed < IN_FLIGHT and checks_running(github, pr["head"]["sha"]):
             return
+    changed = functools.cache(lambda number: list(github.pages(f"{SOURCE}/pulls/{number}/files")))
+    if rollout_guard.in_window(utcnow()):
+        bound = [item for item in waiting if window_bound(changed(item[1]))]
+        if any(utcnow() - pushed < IN_FLIGHT and not behind_base(github, pr, base) for pushed, _, pr in bound):
+            return
+        waiting = bound + [item for item in waiting if item not in bound]
     for _, number, pr in waiting:
-        files = list(github.pages(f"{SOURCE}/pulls/{number}/files"))
+        files = changed(number)
         if merge_candidate_diff(files) and behind_base(github, pr, base):
             github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
             audit.record(number, pr["head"]["sha"], base, "rebase requested")
