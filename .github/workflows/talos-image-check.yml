@@ -54,11 +54,11 @@ name: Talos image
 # whole check -- the Factory is a pure function of the content, so if the
 # returned ID differs from what the repo pins, the repo is stale.
 #
-# ── Why there is no Talos/Kubernetes compatibility check ─────────────────────
-# There is no stable, scriptable API for "is Kubernetes vX supported by Talos
-# vY" beyond the two version-existence checks below. `talosctl upgrade-k8s`
-# validates that pairing itself at upgrade time and refuses an unsupported
-# one -- that is the actual safety net for compatibility, not this workflow.
+# ── Why the Talos/Kubernetes support check exists ────────────────────────────
+# Each pin passed its own checks while Kubernetes v1.38.0 was merged next to a
+# Talos 1.14 pin, which supports 1.37 at most. `talosctl upgrade-k8s` would only
+# have refused it in the upgrade window. No API serves the support matrix, so
+# version_pins.py carries its rows and fails on a Talos minor without one.
 
 on:
   pull_request:
@@ -115,6 +115,9 @@ jobs:
 
       - name: Verify the Kubernetes version pin advances at most one minor
         run: python3 scripts/ci/version_pins.py minor-step
+
+      - name: Verify the Talos version supports the Kubernetes version
+        run: python3 scripts/ci/version_pins.py talos-support
 
       - name: Verify the kubelet node IP is pinned to a subnet
         run: python3 scripts/ci/kubelet_node_ip.py
