@@ -6,12 +6,14 @@ metadata:
 spec:
   instances: 1
   enablePDB: false
-  imageName: ghcr.io/cloudnative-pg/postgresql:16.15-minimal-bookworm@sha256:3181bfd1304928fb237d45d57fe61f05abd0e995d3e01e3cd383c3e5637057f3
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-bookworm@sha256:8a7000d4952e415cafc638a1d6c162f0aec904acbb250da4f8b43694a7b74877
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
       parameters:
         barmanObjectName: recovery
+        # A new archive per major: the old one stays restorable.
+        serverName: lakehouse-pg-pg18
   bootstrap:
     initdb:
       database: lakehouse
