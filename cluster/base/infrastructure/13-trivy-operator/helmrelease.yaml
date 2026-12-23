@@ -60,9 +60,12 @@ spec:
       # not useful on a single-node homelab.
       infraAssessmentScannerEnabled: false
       clusterComplianceEnabled: false
-      # Emit one trivy_vulnerability_id time series per CVE with vuln_id, severity,
-      # and score labels so VMAlert can alert on CVSS score >= 8.5.
-      metricsVulnIdEnabled: true
+      # Nothing reads SbomReports, and they were the largest objects in the
+      # cluster, held in etcd and the API server's cache.
+      sbomGenerationEnabled: false
+      # One series per CVE, which no rule or dashboard reads. The image CVE
+      # alerts come from the inventory job instead.
+      metricsVulnIdEnabled: false
 
     trivy:
       # 0.74.0 is what the operator's own config already requests. The running
@@ -200,7 +203,8 @@ spec:
         # Burstable pods by how far usage exceeds request, and nothing else came
         # close to that ratio. It is also not the cause of memory pressure, so
         # it was first to die for someone else's spike.
-        memory: 512Mi
+        # 512Mi -> 896Mi: p95 had grown to 806Mi by 2026-12-23.
+        memory: 896Mi
       limits:
         # Raised with the request. A p95 of 507Mi against a 512Mi ceiling is a
         # workload living at its limit, so leaving the limit there would trade
