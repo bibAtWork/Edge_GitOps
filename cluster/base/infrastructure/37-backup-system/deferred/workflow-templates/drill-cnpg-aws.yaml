@@ -318,7 +318,7 @@ spec:
         parameters:
           - name: scratch
       container:
-        image: docker.io/rancher/kuberlr-kubectl:v9.0.6
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
         command: ["/bin/sh", "-c"]
         args:
           - kubectl delete clusters.postgresql.cnpg.io -n backup-system "{{inputs.parameters.scratch}}" --ignore-not-found --timeout=300s
