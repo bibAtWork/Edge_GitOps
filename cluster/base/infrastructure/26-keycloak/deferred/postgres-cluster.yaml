@@ -19,7 +19,7 @@ spec:
   # Must match the version being migrated from -- pg_dump refuses to read a
   # server newer than itself, and a restore into an older major fails outright.
   # The bitnami StatefulSet ran postgres:16-alpine.
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-bookworm@sha256:8a7000d4952e415cafc638a1d6c162f0aec904acbb250da4f8b43694a7b74877
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:ab3f69f6704b134a409636e74c0f7f6c6550826511687d9ae720ff0488612da0
 
   # Single instance. This is a one-node cluster: a second replica has nowhere to
   # run, and CNPG would leave it permanently pending. Durability comes from the
