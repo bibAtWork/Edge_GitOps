@@ -124,18 +124,20 @@ def cases():
     add("restrict-hostpath-volumes", "hostPath among safe volumes", obj, "fail", action="Audit")
     # Privileged namespaces may mount only their own listed host paths.
     for namespace, path, expected, label in (
-            ("seaweedfs", "/var/mnt/seaweedfs", "pass", "the data root itself"),
-            ("seaweedfs", "/var/mnt/seaweedfs/volume", "pass", "a path below the data root"),
+            ("seaweedfs", "/var/mnt/longhorn0/seaweedfs", "pass", "the data root itself"),
+            ("seaweedfs", "/var/mnt/longhorn0/seaweedfs/volume", "pass", "a path below the data root"),
             ("seaweedfs", "/etc", "fail", "an unrelated host path"),
-            ("seaweedfs", "/var/mnt/seaweedfs-other", "fail", "a sibling sharing the prefix text"),
-            ("seaweedfs", "/var/mnt/seaweedfs/../../../etc", "fail", "traversal out of the root"),
+            ("seaweedfs", "/var/mnt/longhorn0", "fail", "the volume it shares with Longhorn"),
+            ("seaweedfs", "/var/mnt/longhorn0/replicas", "fail", "Longhorn's replicas next to it"),
+            ("seaweedfs", "/var/mnt/longhorn0/seaweedfs-other", "fail", "a sibling sharing the prefix text"),
+            ("seaweedfs", "/var/mnt/longhorn0/seaweedfs/../replicas", "fail", "traversal out of the root"),
             ("tailscale", "/dev/net/tun", "pass", "the tun device"),
             ("tailscale", "/dev/net/tun/x", "fail", "below an exact-match entry"),
-            ("tailscale", "/var/mnt/seaweedfs", "fail", "another namespace's path"),
+            ("tailscale", "/var/mnt/longhorn0/seaweedfs", "fail", "another namespace's path"),
             ("monitoring-agents", "/", "pass", "node-exporter's root mount"),
             ("monitoring-agents", "/var/log/pods", "pass", "the container log directory"),
             ("monitoring-agents", "/etc", "fail", "a path nothing there needs"),
-            ("default", "/var/mnt/seaweedfs", "fail", "an application namespace")):
+            ("default", "/var/mnt/longhorn0/seaweedfs", "fail", "an application namespace")):
         priv = pod()
         priv["metadata"]["namespace"] = namespace
         priv["spec"]["volumes"] = [{"name": "host", "hostPath": {"path": path}}]

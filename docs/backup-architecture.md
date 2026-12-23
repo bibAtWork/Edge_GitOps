@@ -148,19 +148,17 @@ point-in-time recovery -- PostgreSQL's 7-day PITR window (above) only reaches ba
 archive on this same disk. A disk loss and a PostgreSQL restore both fall back to the newest daily
 recovery point in AWS, not to "a moment in the last week."
 
-The 120 GiB SeaweedFS partition also holds Zot's registry blobs, not only the local repository, which
-is why `recovery-policy`'s `local-repository`/`aws-repository` limits are sized well under it rather
-than under the disk's full ~460 GiB (`recovery-policy.yaml`'s `limits` comment).
+SeaweedFS also holds Zot's registry blobs, not only the local repository. `recovery-policy`'s
+`local-repository`/`aws-repository` limits (`recovery-policy.yaml`'s `limits` comment) were sized for
+the former 120 GiB partition and stay that conservative on the shared volume.
 
-**The coupling runs the other way too.** When this partition fills, CNPG cannot archive WAL and keeps
-it on each database's own Longhorn volume instead -- so a full backup disk can degrade into a
-Keycloak or Immich database outage, not just a stale backup. `SeaweedFSDiskSpaceLow` (04-grafana) is
-the warning for both failure modes at once, since they share the same root cause.
+**The coupling runs the other way too.** When the shared volume fills, CNPG cannot archive WAL and
+keeps it on each database's own Longhorn volume, which is on the same disk -- so a full disk can
+degrade into a Keycloak or Immich database outage, not just a stale backup. `SharedNVMeSpaceLow`
+(04-grafana) is the warning for both failure modes at once, since they share the same root cause.
 
 Giving the local repository a genuinely separate device would close this gap; on a one-node
-homelab with a single NVMe, that is a hardware change, not a configuration one. Found on code
-review: the docs previously implied full separation ("Dedicated NVMe for SeaweedFS", the
-`SeaweedFSDiskSpaceLow` alert text) without stating what it does and does not separate.
+homelab with a single NVMe, that is a hardware change, not a configuration one.
 
 ## Deliberately out of scope: etcd
 
