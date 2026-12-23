@@ -1292,3 +1292,53 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+
+          - uid: apiserver-response-errors
+            title: KubeAPIServerHighErrorRate
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    (sum(rate(apiserver_request_total{job="apiserver",code=~"5.."}[5m])) or vector(0))
+                    / sum(rate(apiserver_request_total{job="apiserver"}[5m]))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.01]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # No data means the API server is not being scraped.
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                More than one percent of API requests return server errors
+              description: >-
+                Check the API server log and etcd. A burst during the nightly backups points at slow disk writes.
+            labels:
+              severity: warning
+            isPaused: false
