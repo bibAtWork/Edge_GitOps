@@ -54,7 +54,7 @@ alerting:
               severity: critical
             isPaused: false
           - uid: seaweedfs-disk-space-low
-            title: SeaweedFSDiskSpaceLow
+            title: SharedNVMeSpaceLow
             condition: B
             data:
               - refId: A
@@ -63,7 +63,7 @@ alerting:
                   to: 0
                 datasourceUid: victoriametrics
                 model:
-                  expr: 'min(node_filesystem_avail_bytes{mountpoint="/var/mnt/seaweedfs"}) / min(node_filesystem_size_bytes{mountpoint="/var/mnt/seaweedfs"})'
+                  expr: 'min(node_filesystem_avail_bytes{mountpoint="/var/mnt/longhorn0"}) / min(node_filesystem_size_bytes{mountpoint="/var/mnt/longhorn0"})'
                   instant: true
                   range: false
                   refId: A
@@ -88,14 +88,15 @@ alerting:
                     type: __expr__
                     uid: '-100'
                   expression: A
-            noDataState: OK
+            # No data means the NVMe volume is not mounted, which is the failure to hear about.
+            noDataState: Alerting
             execErrState: Error
             for: 10m
             annotations:
               summary: >-
-                SeaweedFS backing disk below 20% free
+                Shared NVMe volume below 20% free, or not mounted
               description: >-
-                The NVMe partition holding all SeaweedFS volume data is filling. Every SeaweedFS-backed PVC in the cluster draws from it, so this affects all of them at once rather than one workload -- including the recovery system's local backup repository, which shares this partition, not a separate disk. Check current usage per component and whether old volumes left over from migrations are still holding space.
+                Longhorn volumes and SeaweedFS, including the local backup repository and the database WAL archives, share one NVMe volume. Either can fill it for both: SeaweedFS has no volume limit of its own. Check what each one holds (Longhorn actual size, du below seaweedfs/) before deleting anything. If there is no data at all, check talosctl get volumestatus u-longhorn0.
             labels:
               severity: warning
             isPaused: false
