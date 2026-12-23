@@ -1,14 +1,13 @@
 # NVMe storage cutover
 
-Longhorn and SeaweedFS were given two partitions on the NVMe. A parent bind mount of
-`/var/mnt` in the kubelet configuration hides them, so **all of their data lives on the
-system SSD**, next to etcd and the operating system. This moves the data to the NVMe, onto
-**one shared volume** so that the two consumers size themselves as they do today.
+**Done on 23 December 2026.** Longhorn and SeaweedFS had two partitions on the NVMe, hidden by a
+parent bind mount of `/var/mnt` in the kubelet configuration, so all of their data lived on the
+system SSD next to etcd. They now share **one volume** on the NVMe. This is the procedure with the
+two faults the run exposed corrected; see [What went wrong](#what-went-wrong-on-the-run).
 
 Nothing here is applied by Flux: the machine configuration is patched with `talosctl`. The
 files used below are in [`nvme-cutover/`](nvme-cutover/). Commands are for bash, with
 `NODE` set to the node's address.
-
 ## Read this before touching the node
 
 **The NVMe is not empty.** Its two partitions hold an old copy from 24-26 August 2026:
@@ -54,9 +53,8 @@ The price of one shared volume is that either consumer can fill it for both. Sea
 Longhorn's reservation only limits what Longhorn schedules. The disk alert
 `SharedNVMeSpaceLow` is the safeguard.
 
-Step B also needs the branch `ops/nvme-cutover-window` (SeaweedFS paths, hostPath
-allowlist, disk alert). **Merge it only inside the window, after the copy**, by squash
-merge: Flux applies signed commits only.
+The SeaweedFS paths, the hostPath allowlist and the disk alert moved in a change of their own,
+merged inside the window after the copy, by squash merge: Flux applies signed commits only.
 
 ## Preflight
 
@@ -120,7 +118,7 @@ for c in immich/immich-pg keycloak/keycloak-pg lakehouse/lakehouse-pg \
          real-estate-screener/screener-pg seaweedfs/filer-meta-pg; do
   kubectl annotate clusters.postgresql.cnpg.io -n ${c%/*} ${c#*/} cnpg.io/hibernation=on --overwrite
 done
-kubectl get pods -A | grep -- '-pg-'    # wait until they are gone
+kubectl get pods -A -l cnpg.io/cluster   # wait until there are none
 
 # SeaweedFS last.
 kubectl scale -n seaweedfs statefulset/seaweedfs-filer statefulset/seaweedfs-volume \
@@ -173,23 +171,26 @@ Everything that writes must be stopped, as above.
    talosctl -n $NODE get volumestatus u-longhorn0     # ready, on /dev/nvme0n1p...
    ```
 
-4. Copy and compare. [`copy.sh`](nvme-cutover/copy.sh) mounts the system partition a second
-   time, read-only, copies both trees and compares every entry and every byte. It ends
-   non-zero on any difference. **Go on only after `exit=0`.**
+4. Copy and compare. [`copy.py`](nvme-cutover/copy.py) copies both trees from a second, read-only
+   mount of the system partition, **extent for extent**, and compares every entry, extent and
+   byte. Do not replace it with `cp` or `rsync`: a Longhorn replica copied with either can return
+   old data while every byte compares equal. **Go on only after `selftest passed` and `exit=0`.**
 
    ```bash
    kubectl apply -f docs/runbooks/nvme-cutover/copy-pod.yaml
    kubectl wait -n kube-system --for=condition=Ready pod/nvme-copy --timeout=5m
-   kubectl cp docs/runbooks/nvme-cutover/copy.sh kube-system/nvme-copy:/tmp/copy.sh
+   kubectl cp docs/runbooks/nvme-cutover/copy.py kube-system/nvme-copy:/tmp/copy.py
    kubectl exec -n kube-system nvme-copy -- sh -c \
-     'sh /tmp/copy.sh /dev/nvme0n1pN > /tmp/copy.log 2>&1; echo "exit=$?" >> /tmp/copy.log'
-   kubectl exec -n kube-system nvme-copy -- cat /tmp/copy.log
+     'mkdir -p /old /new && mount /dev/sda4 /old && mount -o remount,bind,ro /old && mount /dev/nvme0n1pN /new && python3 /tmp/copy.py selftest /new'
+   # Detached, so that a stall of the API does not end the copy.
+   kubectl exec -n kube-system nvme-copy -- sh -c \
+     'setsid nohup sh -c "python3 -u /tmp/copy.py copy /old/mnt /new > /tmp/copy.log 2>&1; echo exit=\$? >> /tmp/copy.log" >/dev/null 2>&1 </dev/null &'
+   kubectl exec -n kube-system nvme-copy -- cat /tmp/copy.log     # repeat until it ends in exit=
    kubectl delete pod -n kube-system nvme-copy
    ```
 
-   The script refuses a target that is not empty. To start over, delete the pod, create it
-   again and empty **the new partition**:
-   `mkdir -p /new && mount /dev/nvme0n1pN /new && find /new -mindepth 1 -delete`.
+   The script refuses a target that is not empty. To start over, empty **the new partition**:
+   `find /new -mindepth 1 -delete`, in the pod where it is mounted.
 
 5. Resume the Longhorn manager and reboot, so that everything sees the new mount:
 
@@ -202,34 +203,35 @@ Everything that writes must be stopped, as above.
    `/var/mnt/longhorn0` must be on the NVMe partition and the Longhorn disk Ready with the
    same UUID and about 470 GiB.
 
-6. Squash-merge `ops/nvme-cutover-window`, then [start](#start).
+6. Squash-merge the SeaweedFS path change, then [start](#start).
 
 ## Start
 
-The order matters. The `seaweedfs` HelmRelease corrects drift: resumed before it has the new
-paths, it starts SeaweedFS on the old ones, which writes to the system SSD.
+**The order matters.** The filer's database comes up first. Resuming the Kustomizations also
+lifts the suspension of the HelmReleases and upgrades SeaweedFS; without its database the filer
+fails, Helm rolls the release back, and SeaweedFS starts on the old paths, writing to the system
+SSD. If that happens, suspend the `seaweedfs` HelmRelease and scale its StatefulSets to zero
+before anything else.
 
 ```bash
-# 1. Kustomizations, then wait until they have applied the newest commit.
+# 1. The filer's database, and wait until it is ready.
+kubectl annotate clusters.postgresql.cnpg.io -n seaweedfs filer-meta-pg cnpg.io/hibernation=off --overwrite
+kubectl get pods -n seaweedfs -l cnpg.io/cluster
+
+# 2. Kustomizations, then wait until they have applied the newest commit.
 for k in flux-system/flux-system flux-system/config flux-system/operators-ready lakehouse/lakehouse-code; do
   kubectl patch kustomization -n ${k%/*} ${k#*/} --type merge -p '{"spec":{"suspend":false}}'
 done
 kubectl get kustomization -A
-
-# 2. After step B: every path must start with /var/mnt/longhorn0/seaweedfs/.
-kubectl get helmrelease -n seaweedfs seaweedfs -o yaml | grep hostPathPrefix
-
 # 3. HelmReleases.
 kubectl get helmrelease -A --no-headers | while read -r ns name _; do
   kubectl patch helmrelease -n "$ns" "$name" --type merge -p '{"spec":{"suspend":false}}'
 done
 
-# 4. The filer's database, then SeaweedFS.
-kubectl annotate clusters.postgresql.cnpg.io -n seaweedfs filer-meta-pg cnpg.io/hibernation=off --overwrite
-kubectl get statefulset -n seaweedfs -o yaml | grep 'path: /var/mnt'   # same rule as in 2
+# 4. SeaweedFS. After step B every path must start with /var/mnt/longhorn0/seaweedfs/.
+kubectl get statefulset -n seaweedfs -o yaml | grep 'path: /var/mnt'
 kubectl scale -n seaweedfs statefulset/seaweedfs-master statefulset/seaweedfs-volume \
   statefulset/seaweedfs-filer --replicas=1
-
 # 5. The other databases.
 for c in immich/immich-pg keycloak/keycloak-pg lakehouse/lakehouse-pg real-estate-screener/screener-pg; do
   kubectl annotate clusters.postgresql.cnpg.io -n ${c%/*} ${c#*/} cnpg.io/hibernation=off --overwrite
@@ -250,10 +252,10 @@ kubectl scale -n cao-sre deploy/cao-sre --replicas=1
 kubectl scale -n zot statefulset/zot --replicas=1
 ```
 
-Then verify by use: every Longhorn volume healthy, SeaweedFS writes and reads an object,
-every database healthy and archiving, the applications answer. Only then resume the
-schedules:
-
+Then verify by use, above all the volumes that have snapshots: every database (`pg_amcheck`),
+Paperless (`document_sanity_checker`, and SQLite's `integrity_check`), Immich's originals against
+the checksums in its database, old logs in VictoriaLogs, a SeaweedFS round trip. Healthy volumes
+and running pods do not show stale data. Only then resume the schedules:
 ```bash
 kubectl get cronworkflow -n backup-system -o name |
   xargs -I{} kubectl patch -n backup-system {} --type merge -p '{"spec":{"suspend":false}}'
@@ -272,21 +274,23 @@ there. Delete it later, as a decision of its own.
 
 - After step A: apply the saved configuration and reboot. The partitions are still there.
 - After step B, before applications have started: remove the `longhorn0` document
-  (`$patch: delete`), reboot and leave `ops/nvme-cutover-window` unmerged. Longhorn and
+  (`$patch: delete`), reboot and do not merge the path change. Longhorn and
   SeaweedFS find their data on the system SSD, as after step A.
 - Once applications have written to the NVMe: stop them and copy the newer data back first.
 
-## Not yet verified
+## What went wrong on the run
 
-- That Talos boots step A and leaves the directories on the system SSD alone. Only the dry
-  run has been done.
-- That Talos mounts a new user volume over a directory that is not empty.
-- The second mount of the system partition from the copy pod. The copy and comparison were
-  tested on a small fixture in the pod's image; the two mounts were not.
-- How long the copy takes. About 130 GiB are read twice from the SATA disk at 431 MiB/s, so
-  expect some tens of minutes.
-- Pausing and resuming the Longhorn manager, and the stop and start commands as a whole
-  (the stop commands were checked with a server dry run).
+- **The copy was not faithful, twice.** `cp -a --sparse=always` dropped written zeros, and
+  `cp -a --sparse=auto` left preallocated blocks in the holes. Both passed a comparison of bytes,
+  the second also one of holes. VictoriaLogs crash-looped and Paperless reported a malformed
+  database. The volumes with snapshots were copied again from the untouched originals, extent for
+  extent. Volumes without snapshots were not affected.
+- **SeaweedFS came up on its old paths** for a minute, because Flux was resumed before the filer's
+  database. Only startup bookkeeping was written there.
+
+The old data stays on the system SSD underneath the mount. The copies set aside during the run
+are in `replicas-bad` and `replicas-bad2` on the new volume. Deleting either is a decision of its
+own.
 
 ## Open decision
 
