@@ -140,6 +140,8 @@ spec:
           - orgId: 1
             uid: alert-pipeline-test-v2
           - orgId: 1
+            uid: alert-pipeline-test-v3
+          - orgId: 1
             uid: kubescape-scan-findings
           # Efficiency review 2026-08-17: replaced by trivy-critical-cve +
           # trivy-high-critical-tracking (04-grafana/helmrelease.yaml) -- this rule
