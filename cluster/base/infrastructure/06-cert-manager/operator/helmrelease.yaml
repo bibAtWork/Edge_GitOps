@@ -64,6 +64,13 @@ spec:
         capabilities:
           drop: ["ALL"]
     cainjector:
+      # Peaked at the 128Mi it inherited from the namespace LimitRange.
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          memory: 256Mi
       securityContext:
         runAsNonRoot: true
         seccompProfile:
