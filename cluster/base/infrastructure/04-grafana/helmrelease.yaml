@@ -295,4 +295,4 @@ spec:
       # chart update.
       registry: docker.io
       repository: grafana/grafana
-      tag: 13.4.0
+      tag: 13.4.1
