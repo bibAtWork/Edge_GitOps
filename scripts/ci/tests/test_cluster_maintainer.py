@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import re
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -490,6 +491,7 @@ class RebaseRequestTest(unittest.TestCase):
 
     def setUp(self):
         self.pushed, self.behind, self.running = {}, {}, set()
+        self.failed = {}
         self.files = self.OPA
         self.github, self.audit = Mock(), Mock()
         self.github.request.side_effect = self.request
@@ -515,7 +517,9 @@ class RebaseRequestTest(unittest.TestCase):
     def pages(self, path, collection=None):
         if path.endswith("/check-runs"):
             head = path.split("/")[-2]
-            return [{"status": "queued" if head in self.running else "completed"}]
+            failed = [{"status": "completed", "conclusion": "failure", "name": name}
+                      for name in self.failed.get(head, ())]
+            return [{"status": "queued" if head in self.running else "completed"}] + failed
         return self.files
 
     def asked(self, *candidates):
@@ -541,6 +545,26 @@ class RebaseRequestTest(unittest.TestCase):
         stuck = self.candidate(8, 3, behind=False)
         self.running.add(stuck["head"]["sha"])
         self.assertEqual(self.asked(stuck, self.candidate(5, 30)), [5])
+
+    def failing(self, number, hours_ago, check="verify"):
+        pr = self.candidate(number, hours_ago)
+        self.failed[pr["head"]["sha"]] = [check]
+        return pr
+
+    def test_a_recently_failed_update_does_not_take_a_turn(self):
+        self.assertEqual(self.asked(self.failing(9, 10), self.candidate(5, 3)), [5])
+
+    def test_a_failed_update_is_tried_again_the_next_day(self):
+        self.assertEqual(self.asked(self.failing(9, 21), self.candidate(5, 3)), [9])
+
+    def test_a_gate_that_only_reports_other_checks_holds_nothing_back(self):
+        early = self.failing(9, 10, "Verify Renovate update for merge")
+        self.assertEqual(self.asked(early, self.candidate(5, 3)), [9])
+
+    def test_the_follower_checks_are_the_merge_gates_job_names(self):
+        workflow = Path(__file__).resolve().parents[3] / ".github/workflows/trivy-automerge.yml"
+        names = set(re.findall(r"(?m)^    name: (.+?)\s*$", workflow.read_text(encoding="utf-8")))
+        self.assertLessEqual(worker.FOLLOWER_CHECKS, names)
 
     def test_current_draft_held_and_unmergeable_updates_are_not_rebased(self):
         self.assertEqual(self.asked(self.candidate(5, 30, behind=False)), [])
