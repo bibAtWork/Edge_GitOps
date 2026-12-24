@@ -34,7 +34,7 @@ machine:
     # Kustomize's replacements cannot reach, since machine config is applied
     # by hand via talosctl, outside Kustomize/Flux entirely. Changing
     # schematic.yaml means a new schematic ID and a new value here.
-    image: factory.talos.dev/installer/613e1592b2da41ae5e265e8789429f22e121aab91cb4deb6bc3c0b6262961245:v1.14.8
+    image: factory.talos.dev/installer/613e1592b2da41ae5e265e8789429f22e121aab91cb4deb6bc3c0b6262961245:v1.14.9
   # kubernetesTalosAPIAccess is deliberately NOT enabled.
   #
   # It existed to let talos-backup reach the Talos machine API for etcd
@@ -211,6 +211,17 @@ cluster:
       bind-address: 0.0.0.0
 
   apiServer:
+    # Measured over 7 days to 2026-12-24: 5500Mi p95, 5970Mi peak, steady at
+    # 4-6Gi for three months, against Talos' default request of 512Mi. The
+    # request is 1.25 x p95 (docs/runbooks/resource-rightsizing.md), so the
+    # scheduler counts the memory and the OOM killer does not pick the API
+    # server first. No limit: hitting one would take the cluster API down.
+    # Applying a change here restarts the API server; on 2026-12-24 it was
+    # unreachable for six minutes.
+    resources:
+      requests:
+        cpu: 200m
+        memory: 6912Mi
     # ADR-002 (docs/adr/0002-flattened-hierarchical-rbac.md): closes the
     # gap docs/backlog.md tracked as "Kubernetes-native RBAC has no
     # identity layer" -- kubectl access was cert-based only until now.
@@ -404,7 +415,7 @@ cluster:
                     # HelmRelease. Without it the CLI's own built-in default
                     # decides which Cilium gets installed at bootstrap, so a CLI
                     # bump would silently change the cluster's CNI version.
-                    - --version=v1.20.5
+                    - --version=v1.20.6
                     # Makes the Job's exit code mean "CNI is actually up" rather
                     # than "the helm release was created".
                     - --wait

@@ -1,15 +1,9 @@
 # Upgrade controller settings and kubectl compatibility
 
-Scheduled upgrade Plans are held during the NVMe cutover. Their selectors
-require `talos.homelab/storage-cutover-ready=true`. After the cutover passes
-its backup and API health checks, remove this temporary selector from all
-three scheduled Plans in a single PR. The regular upgrade gates then apply.
-
 ## Storage and lease preflight
 
 A Plan with no matching nodes may report Complete. Compare the node OS,
-kubelet and API versions with the targets. Leave the storage selector in
-place until the staffed cutover and recovery checks have passed.
+kubelet and API versions with the targets.
 
 On 16, 17 and 18 December 2026 the Trivy DB downloads coincided with etcd
 WAL fsync p99 of 336, 605 and 308 ms respectively over two-minute windows.

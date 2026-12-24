@@ -69,9 +69,7 @@ flowchart TB
 
 The VIP's survival across the Gateway-implementation swap, and the ordering constraint
 that made the cutover safe rather than lucky, are both operational mechanics rather than
-architecture — see `Agent.md`, "Envoy Gateway cutover (2026-08-16) — two mechanisms that
-made it safe, not obvious from the manifests", for the full explanation, the live
-experiment that proved it, and the checklist for not breaking it in a future change.
+architecture — see [`Agent.md`](../Agent.md), "Gateway VIP: the shared label and policy-first ordering".
 
 **Why the ingress CiliumNetworkPolicy uses 10080/10443, not 80/443.** Envoy Gateway
 defaults to `useListenerPortAsContainerPort: false`: a listener below 1024 is served on

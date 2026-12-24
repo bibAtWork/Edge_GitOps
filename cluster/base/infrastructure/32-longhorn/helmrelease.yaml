@@ -112,14 +112,15 @@ spec:
     # an OOM there is not a restart, it is I/O loss on live volumes.
     #
     # longhorn-manager is different. It is the control plane, not the data path,
-    # so a ceiling costs a restart rather than storage. Measured at 243Mi.
+    # so a ceiling costs a restart rather than storage. 7-day peak 498Mi
+    # (2026-12-24), 14Mi under the old 512Mi limit.
     longhornManager:
       resources:
         requests:
           cpu: 100m
           memory: 256Mi
         limits:
-          memory: 512Mi
+          memory: 768Mi
 
     # The UI ships with NO authentication whatsoever -- anyone who can reach the
     # Service can detach volumes, delete replicas, or repoint the backup target.
