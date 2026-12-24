@@ -211,6 +211,17 @@ cluster:
       bind-address: 0.0.0.0
 
   apiServer:
+    # Measured over 7 days to 2026-12-24: 5500Mi p95, 5970Mi peak, steady at
+    # 4-6Gi for three months, against Talos' default request of 512Mi. The
+    # request is 1.25 x p95 (docs/runbooks/resource-rightsizing.md), so the
+    # scheduler counts the memory and the OOM killer does not pick the API
+    # server first. No limit: hitting one would take the cluster API down.
+    # Applying a change here restarts the API server; on 2026-12-24 it was
+    # unreachable for six minutes.
+    resources:
+      requests:
+        cpu: 200m
+        memory: 6912Mi
     # ADR-002 (docs/adr/0002-flattened-hierarchical-rbac.md): closes the
     # gap docs/backlog.md tracked as "Kubernetes-native RBAC has no
     # identity layer" -- kubectl access was cert-based only until now.
