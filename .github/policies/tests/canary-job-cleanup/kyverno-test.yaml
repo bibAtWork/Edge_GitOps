@@ -7,22 +7,22 @@ policies:
 resources:
   - resources.yaml
 results:
-  - policy: delete-old-failed-canary-jobs
+  - policy: platform-canary/delete-old-failed-canary-jobs
     isDeletingPolicy: true
     kind: Job
     resources: [platform-canary/old-failed-canary]
     result: pass
-  - policy: delete-old-failed-canary-jobs
+  - policy: platform-canary/delete-old-failed-canary-jobs
     isDeletingPolicy: true
     kind: Job
     resources: [platform-canary/future-failed-canary, platform-canary/old-failed-other, platform-canary/old-active-canary]
     result: fail
-  - policy: delete-old-complete-canary-jobs
+  - policy: platform-canary/delete-old-complete-canary-jobs
     isDeletingPolicy: true
     kind: Job
     resources: [platform-canary/old-complete-canary]
     result: pass
-  - policy: delete-old-complete-canary-jobs
+  - policy: platform-canary/delete-old-complete-canary-jobs
     isDeletingPolicy: true
     kind: Job
     resources: [platform-canary/old-failed-canary, platform-canary/old-active-canary]

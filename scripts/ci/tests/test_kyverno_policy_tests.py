@@ -5,10 +5,31 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from kyverno_policy_tests import check_coverage, cli_version_matches, judge_exclusion, judge_mutation, judge_mutation_output, judge_report  # noqa: E402
+from kyverno_policy_tests import DECLARATIVE_TESTS, run_declarative  # noqa: E402
 
 
 def report(result="pass", process="admission review"):
     return {"results": [{"policy": "fixture", "result": result, "properties": {"process": process}}]}
+
+
+class DeclarativeSuiteTests(unittest.TestCase):
+    def run_with(self, returncode):
+        self.command = None
+
+        def run(command, **kwargs):
+            self.command = command
+            return type("Process", (), {"returncode": returncode, "stdout": "", "stderr": "boom"})()
+
+        return run_declarative("kyverno", run)
+
+    def test_every_suite_runs_and_an_empty_run_fails(self):
+        self.assertIsNone(self.run_with(0))
+        self.assertEqual(self.command[:3], ["kyverno", "test", str(DECLARATIVE_TESTS)])
+        self.assertIn("--require-tests", self.command)
+        self.assertTrue(list(DECLARATIVE_TESTS.rglob("kyverno-test.yaml")))
+
+    def test_a_failed_suite_is_an_error(self):
+        self.assertIn("boom", self.run_with(1))
 
 
 class KyvernoPolicyTests(unittest.TestCase):

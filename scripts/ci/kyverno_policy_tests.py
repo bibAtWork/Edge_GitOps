@@ -32,6 +32,9 @@ from common import ROOT  # noqa: E402
 from kyverno_policy_cases import cases  # noqa: E402
 
 POLICIES = ROOT / "cluster/base/infrastructure/19-kyverno/policies"
+# `kyverno test` suites, for what the admission fixtures cannot express (deleting policies,
+# repository-wide rules). They run with the same verified CLI, so there is one version to keep.
+DECLARATIVE_TESTS = ROOT / ".github/policies/tests"
 
 
 def check_coverage(policies, fixtures):
@@ -172,6 +175,16 @@ def evaluate(binary, policy_path, policy, case, directory):
         return f"invalid CLI output: {error}: {process.stdout[:300]} {process.stderr[:300]}"
 
 
+def run_declarative(binary, run=subprocess.run):
+    """Error text when a suite fails or none is found, else None."""
+    process = run([str(binary), "test", str(DECLARATIVE_TESTS), "--require-tests", "--remove-color"],
+                  capture_output=True, text=True, encoding="utf-8", timeout=600)
+    print(process.stdout)
+    if process.returncode == 0:
+        return None
+    return f"kyverno test failed with exit code {process.returncode}: {process.stderr[-2000:]}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--policy-dir", type=Path, default=POLICIES, help="alternate policies for regression verification")
@@ -198,7 +211,10 @@ def main():
             if error:
                 errors.append(f"{case['policy']}: {case['label']}: {error}")
                 print(f"FAIL {errors[-1]}")
-    print(f"{len(fixtures) - len(errors)}/{len(fixtures)} fixtures passed across {len(files)} CEL policies")
+        print(f"{len(fixtures) - len(errors)}/{len(fixtures)} fixtures passed across {len(files)} CEL policies")
+        if error := run_declarative(binary):
+            errors.append(error)
+            print(f"FAIL {error}")
     return int(bool(errors))
 
 
