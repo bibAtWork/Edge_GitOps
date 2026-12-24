@@ -46,8 +46,8 @@ def split(api_version):
 
 def schema_file(api_version, kind):
     """Where kubeconform looks: {{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json."""
-    group, version = split(api_version)
-    return Path(group) / f"{kind.lower()}_{version}.json"
+    # For the core group kubeconform's {{.Group}} is the version itself ("v1").
+    return Path(api_version.split("/")[0]) / f"{kind.lower()}_{split(api_version)[1]}.json"
 
 
 def sources(api_version, kind):

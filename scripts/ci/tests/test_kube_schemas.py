@@ -24,7 +24,7 @@ class KubeSchemasTest(unittest.TestCase):
 
     def test_files_are_where_kubeconform_looks(self):
         self.assertEqual(schemas.schema_file("apps/v1", "Deployment"), Path("apps/deployment_v1.json"))
-        self.assertEqual(schemas.schema_file("v1", "ConfigMap"), Path("configmap_v1.json"))
+        self.assertEqual(schemas.schema_file("v1", "ConfigMap"), Path("v1/configmap_v1.json"))
 
     def test_sources_follow_each_catalogs_naming(self):
         core, = schemas.sources("v1", "ConfigMap")
