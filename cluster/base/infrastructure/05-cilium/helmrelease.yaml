@@ -65,10 +65,9 @@ spec:
         enabled: false
       hostRoot: /sys/fs/cgroup
 
-    # Gateway API support
+    # Envoy Gateway serves the only Gateway (28-envoy-gateway).
     gatewayAPI:
-      enabled: true
-      enableAppProtocol: true
+      enabled: false
 
     # Hubble — network observability
     hubble:
