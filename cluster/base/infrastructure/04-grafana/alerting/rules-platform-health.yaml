@@ -1342,3 +1342,52 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+
+          # TEMPORARY: proves that a firing rule reaches Telegram. Remove it and
+          # add its uid to deleteRules in the grafana-telegram patches.
+          - uid: alert-pipeline-test-v3
+            title: TEST alert delivery (please ignore)
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: vector(1)
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            annotations:
+              summary: >-
+                Test of the alert path. Nothing is wrong.
+              description: >-
+                Sent to check that Grafana alerts arrive. The rule is removed right after.
+            labels:
+              severity: warning
+            isPaused: false
