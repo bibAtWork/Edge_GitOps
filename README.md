@@ -288,7 +288,8 @@ Default deny-all ingress/egress with explicit allow rules:
 Pull requests render all four cluster overlays and validate them in strict mode with
 kubeconform. Argo Workflow schemas are generated from the application release belonging to the
 repository's pinned `argo-workflows` chart, so CI checks the same CRD version Helm installs rather
-than a separately maintained schema catalog.
+than a separately maintained schema catalog. All other schemas are kept in [schemas/](schemas/README.md),
+so validation downloads none.
 
 ### Normal updates (all dependencies)
 
