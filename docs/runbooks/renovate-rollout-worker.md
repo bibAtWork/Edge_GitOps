@@ -157,7 +157,8 @@ attestation bound to the old base. Renovate rebases only on a conflict
 every open PR after every merge restarts all of their CI and the queue never drains. The
 worker asks instead, by adding Renovate's `rebase` label to one stale PR at a time: after a
 merge, or at the end of a scan that merged nothing. It takes the one whose head commit is
-oldest, so every update gets its turn. It does not ask while a request is pending or while a
+oldest, so every update gets its turn, except that one with a failed check gets it at most
+every 20 hours (the merge gate's reporting jobs do not count). It does not ask while a request is pending or while a
 rebased PR's checks are still running (for up to two hours). Audit mode never adds the
 label, and the audit trail records `rebase requested`.
 

@@ -481,11 +481,29 @@ def checks_running(github, head):
     return any(run["status"] != "completed" for run in runs)
 
 
+# A head with a failed check cannot be merged, and only a rebase can change that: the cause may be
+# fixed on the base by then. Once a day is enough to find out; every turn costs a full CI run.
+FAILED_RETRY = timedelta(hours=20)
+# These report what the other checks did. One that ran before they finished says nothing lasting.
+FOLLOWER_CHECKS = {
+    "Verify Renovate update for merge",
+    "Verify reviewed node-exporter chart and required CI",
+    "Verify the approved workload security scan and CI",
+}
+
+
+def checks_failed(github, head):
+    runs = github.pages(f"{SOURCE}/commits/{head}/check-runs", "check_runs")
+    return any(run.get("conclusion") in {"failure", "timed_out"} and run.get("name") not in FOLLOWER_CHECKS
+               for run in runs)
+
+
 def request_rebase(github, candidates, base, audit):
     """Ask Renovate to rebase one stale update: the one that has waited longest since its last rebase.
 
     Renovate only rebases on conflicts or on this label. Going by the age of the head commit takes
     every update in turn, so one that can never merge cannot keep the others from being rebased.
+    One with a failed check gets its turn at most once per FAILED_RETRY.
 
     In the night window a window-bound update goes first, and once rebased it keeps the branch
     to itself until it merges or the window closes: any other merge would move the base under it.
@@ -507,9 +525,11 @@ def request_rebase(github, candidates, base, audit):
         if any(utcnow() - pushed < IN_FLIGHT and not behind_base(github, pr, base) for pushed, _, pr in bound):
             return
         waiting = bound + [item for item in waiting if item not in bound]
-    for _, number, pr in waiting:
+    for pushed, number, pr in waiting:
         files = changed(number)
         if merge_candidate_diff(files) and behind_base(github, pr, base):
+            if utcnow() - pushed < FAILED_RETRY and checks_failed(github, pr["head"]["sha"]):
+                continue
             github.request(f"{SOURCE}/issues/{number}/labels", {"labels": [REBASE_LABEL]})
             audit.record(number, pr["head"]["sha"], base, "rebase requested")
             return
