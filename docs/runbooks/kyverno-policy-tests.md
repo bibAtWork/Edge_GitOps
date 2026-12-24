@@ -6,6 +6,8 @@ The check and **Trivy scan capacity** are required by the target branch ruleset.
 It evaluates the actual policy files with the Kyverno CLI release pinned by the
 admission controller's HelmRelease. It requires Python with PyYAML and network
 access to the official release download; no kubeconfig or secrets are needed.
+The same command then runs every `kyverno test` suite under `.github/policies/tests/`
+with that CLI, so a new suite needs no workflow change.
 Set `KYVERNO_CLI` to a local matching CLI binary to avoid downloading it again.
 
 The fixtures in `scripts/ci/kyverno_policy_cases.py` cover validation

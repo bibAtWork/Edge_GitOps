@@ -133,17 +133,7 @@ jobs:
           pip install --quiet pyyaml==6.0.5
       - name: Verify cross-resource RBAC, Flux inventory, telemetry and application contracts
         run: python3 scripts/ci/platform_contracts.py
-      - name: Install the pinned Kyverno CLI
-        uses: kyverno/action-install-cli@fcee92fca5c883169ef9927acf543e0b5fc58289 # v0.2.0
-        with:
-          release: v1.19.2
-      - name: Check Flux readiness policies against both profiles and regressions
-        run: |
-          kyverno test .github/policies/tests/flux-config-readiness --require-tests
-          kyverno test .github/policies/tests/flux-operator-readiness --require-tests
-          kyverno test .github/policies/tests/internet-egress-scope --require-tests
-          kyverno test .github/policies/tests/canary-job-cleanup --require-tests
-          kyverno test .github/policies/tests/sbom-report-retention --require-tests
+
       - name: Verify rendered Reloader Deployment security and resources
         run: python3 scripts/ci/check_reloader_render.py
       - name: Verify Longhorn chart and image cohort
