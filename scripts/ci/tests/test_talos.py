@@ -241,8 +241,57 @@ class MinorStep(unittest.TestCase):
         self.assertEqual(version_pins.minor_of(None), "")
 
 
+def compatibility(low, high):
+    return (f'var MinimumKubernetesVersion = semver.MustParse("{low}.0")\n'
+            f'var MaximumKubernetesVersion = semver.MustParse("{high}.99")\n').encode()
+
+
+class TalosSupport(unittest.TestCase):
+    def check(self, kubernetes, talos="v1.14.8", status=200, body=compatibility("1.32", "1.37")):
+        self.asked = []
+        return version_pins.talos_support(talos, kubernetes, lambda url: self.asked.append(url) or (status, body),
+                                          delay=0)
+
+    def test_kubernetes_newer_than_talos_states_fails(self):
+        ok, message = self.check("v1.38.0")
+        self.assertFalse(ok)
+        self.assertIn("1.32 to 1.37", message)
+
+    def test_kubernetes_older_than_talos_states_fails(self):
+        self.assertFalse(self.check("v1.31.4")[0])
+
+    def test_both_ends_of_the_range_pass(self):
+        self.assertTrue(self.check("v1.32.0")[0])
+        self.assertTrue(self.check("v1.37.9")[0])
+
+    def test_the_range_is_read_from_the_pinned_release(self):
+        self.check("v1.38.0", talos="v1.15.2")
+        self.assertIn("/v1.15.2/pkg/machinery/compatibility/talos115/talos115.go", self.asked[0])
+
+    def test_an_unreachable_source_fails_after_retries(self):
+        for status in (None, 429, 503):
+            ok, message = self.check("v1.37.0", status=status, body=b"")
+            self.assertFalse(ok, status)
+            self.assertIn("Re-run", message)
+            self.assertEqual(len(self.asked), 3)
+
+    def test_a_missing_file_fails_without_retrying(self):
+        self.assertFalse(self.check("v1.37.0", status=404, body=b"")[0])
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_file_without_both_bounds_fails(self):
+        for body in (b"package talos114", b'var MaximumKubernetesVersion = semver.MustParse("1.37.99")'):
+            ok, message = self.check("v1.37.0", body=body)
+            self.assertFalse(ok)
+            self.assertIn("needs updating", message)
+
+    def test_a_missing_pin_fails(self):
+        self.assertFalse(self.check("")[0])
+        self.assertFalse(self.check("v1.37.0", talos="")[0])
+
+
 class Downgrade(unittest.TestCase):
-    OLD = {"TALOS_VERSION": "v1.14.1", "KUBERNETES_VERSION": "v1.37.0"}
+    OLD ={"TALOS_VERSION": "v1.14.1", "KUBERNETES_VERSION": "v1.37.0"}
 
     def test_a_forward_bump_is_not_a_downgrade(self):
         self.assertEqual(version_pins.downgraded_keys(self.OLD, {**self.OLD, "TALOS_VERSION": "v1.14.2"}), [])

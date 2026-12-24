@@ -228,6 +228,16 @@ jobs:
         run: |
           python3 scripts/ci/check_upgrade_major.py --base "$SCANNED_BASE"
 
+      # A new Talos or Kubernetes minor waits until it has matured or scores lower
+      # than the pinned release. upgrade-readiness.yml runs this gate again daily.
+      - name: Hold a young Talos or Kubernetes minor
+        if: steps.decision.outputs.should_merge == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
+        run: |
+          python3 scripts/ci/upgrade_readiness.py --base "$SCANNED_BASE"
+
   merge:
     name: Verify Renovate update for merge
     needs: trivy-gate

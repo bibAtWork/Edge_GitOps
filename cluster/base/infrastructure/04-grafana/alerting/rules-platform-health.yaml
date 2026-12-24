@@ -1116,9 +1116,8 @@ alerting:
           # every resource cannot scan every resource.
           #
           # So the absolute count cannot reach zero, and an alert that is
-          # always firing is one nobody reads -- the failure mode Agent.md
-          # records under "an alert that is always on". Its prescription is
-          # this: compare against the previous day so a known-bad baseline
+          # always firing is one nobody reads. So
+          # compare against the previous day so a known-bad baseline
           # cancels and only NEW findings fire. Same shape as
           # SeaweedFSUnreadableBackupObjects, for the same reason.
           #
@@ -1290,6 +1289,56 @@ alerting:
                 The kubescape posture scan has not reported in over 10 days
               description: >-
                 The scan runs Sundays at 02:00, so 10 days means at least one run was missed entirely rather than merely delayed. Check `kubectl get cronjob kubescape-scan -n kubescape` and the last Job's logs. kubescape_scan_last_run_timestamp is appended by the job itself rather than emitted by kubescape, so this can also mean the publish step failed after a successful scan -- the report would still be in VictoriaLogs in that case.
+            labels:
+              severity: warning
+            isPaused: false
+
+          - uid: apiserver-response-errors
+            title: KubeAPIServerHighErrorRate
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    (sum(rate(apiserver_request_total{job="apiserver",code=~"5.."}[5m])) or vector(0))
+                    / sum(rate(apiserver_request_total{job="apiserver"}[5m]))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0.01]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            # No data means the API server is not being scraped.
+            noDataState: Alerting
+            execErrState: Error
+            for: 10m
+            annotations:
+              summary: >-
+                More than one percent of API requests return server errors
+              description: >-
+                Check the API server log and etcd. A burst during the nightly backups points at slow disk writes.
             labels:
               severity: warning
             isPaused: false

@@ -27,7 +27,7 @@ spec:
 ---
 # Ordinary ingress rule on an ordinary pod — this is the entire replacement for
 # the old two-policy-rule on Cilium's special reserved:ingress L7LB entity (see
-# Agent.md and ADR-001). No BPF direction-misclassification bug class applies
+# ADR-001). No BPF direction-misclassification bug class applies
 # here: Envoy Gateway's data-plane pods are regular pods with regular policy.
 #
 # The ports MUST be the container ports, not the Gateway listener ports. Envoy

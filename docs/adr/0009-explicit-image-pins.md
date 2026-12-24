@@ -89,7 +89,9 @@ minor update cannot merge during a label-order race. PostgreSQL's two-part `16.1
 maintenance release counts as a patch; a major database upgrade still requires review.
 
 Talos and Kubernetes patch updates additionally wait for the path-scoped Talos image check on
-the exact PR commit. All critical minor and major updates require review. The image gate also
+the exact PR commit. Major updates require review. A new Talos or Kubernetes minor also waits
+until it is 30 days old or scores lower on CVEs than the pinned release
+(`scripts/ci/upgrade_readiness.py`, evaluated again daily). The image gate also
 blocks unscannable images, worsening CVE posture, repository moves and downgrades. CI cannot
 prove a CNI, CSI or remote-access update will work in the live datapath; recovery access outside
 the cluster remains necessary.

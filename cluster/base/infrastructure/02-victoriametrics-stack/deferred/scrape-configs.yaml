@@ -326,22 +326,3 @@ spec:
       relabelConfigs:
         - targetLabel: job
           replacement: cloudnative-pg
----
-apiVersion: operator.victoriametrics.com/v1beta1
-kind: VMRule
-metadata:
-  name: apiserver-response-errors
-  namespace: monitoring
-spec:
-  groups:
-    - name: apiserver-response-errors
-      rules:
-        - alert: KubeAPIServerHighErrorRate
-          expr: >-
-            sum(rate(apiserver_request_total{job="apiserver",code=~"5.."}[5m]))
-            / sum(rate(apiserver_request_total{job="apiserver"}[5m])) > 0.01
-          for: 10m
-          labels:
-            severity: warning
-          annotations:
-            summary: More than one percent of API requests return server errors

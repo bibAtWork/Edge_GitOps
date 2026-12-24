@@ -201,10 +201,10 @@ spec:
         drop: [ALL]
     resources:
       requests:
-        memory: 256Mi
+        memory: 896Mi
         cpu: 100m
       limits:
-        memory: 512Mi
+        memory: 1Gi
 
     # The download-dashboards initContainer, which is why the grafana Deployment
     # failed require-resource-limits even though the grafana container above is

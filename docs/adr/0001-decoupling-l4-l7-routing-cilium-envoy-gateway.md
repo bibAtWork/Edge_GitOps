@@ -40,7 +40,7 @@ This meant the `LoadBalancer` path was viable all along, on a single node, with 
 
 - **Authorization decoupled from the Gateway implementation.** OPA's decision log confirms `ext_authz` runs for every request — allowed apps show `"allowed":true`, `admin_only_apps` show `"allowed":false` with OPA's own `{"error":"Forbidden"}` body reaching the client verbatim, not a generic network-level block.
 - **Client IP visibility.** Envoy Gateway populates `x-forwarded-for` / `x-envoy-external-address` with the real client address; Cilium's embedded Gateway did not surface this.
-- **Decoupled lifecycle, proven, not just claimed.** The cutover replaced the Gateway implementation under `homelab-gateway` with zero DNS change and zero downtime once executed, retaining the VIP (`192.168.178.200`) throughout. The mechanism that made this work — and the ordering constraint that made it safe rather than lucky — is operational detail, not a decision; see `Agent.md`, "Envoy Gateway cutover (2026-08-16) — two mechanisms that made it safe, not obvious from the manifests".
+- **Decoupled lifecycle, proven, not just claimed.** The cutover replaced the Gateway implementation under `homelab-gateway` with zero DNS change and zero downtime once executed, retaining the VIP (`192.168.178.200`) throughout. The mechanism that made this work — and the ordering constraint that made it safe rather than lucky — is operational detail, not a decision; see `Agent.md`, "Gateway VIP: the shared label and policy-first ordering".
 - **No security posture regression.** `envoy-gateway-system` stayed at PSS `restricted` throughout — the `privileged: true` trade-off considered during the blocked period was never actually needed.
 
 **Enabled by the decision, and since built:**
