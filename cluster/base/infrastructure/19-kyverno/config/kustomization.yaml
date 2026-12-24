@@ -15,3 +15,5 @@ resources:
   - ../policies/argo-operator-workflow-scope.yaml
   - ../policies/canary-job-cleanup.yaml
   - ../policies/canary-job-cleanup-rbac.yaml
+  - ../policies/sbom-report-retention.yaml
+  - ../policies/sbom-report-retention-rbac.yaml

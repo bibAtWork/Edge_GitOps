@@ -1,0 +1,42 @@
+# Just enough of trivy-operator's CRDs for the Kyverno CLI to resolve the kinds.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: sbomreports.aquasecurity.github.io
+spec:
+  group: aquasecurity.github.io
+  scope: Namespaced
+  names:
+    plural: sbomreports
+    singular: sbomreport
+    kind: SbomReport
+    listKind: SbomReportList
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: clustersbomreports.aquasecurity.github.io
+spec:
+  group: aquasecurity.github.io
+  scope: Cluster
+  names:
+    plural: clustersbomreports
+    singular: clustersbomreport
+    kind: ClusterSbomReport
+    listKind: ClusterSbomReportList
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

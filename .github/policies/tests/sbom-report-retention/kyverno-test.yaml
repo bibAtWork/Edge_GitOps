@@ -1,0 +1,21 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: sbom-report-retention
+policies:
+  - ../../../../cluster/base/infrastructure/19-kyverno/policies/sbom-report-retention.yaml
+resources:
+  - resources.yaml
+clusterResources:
+  - cluster-resources.yaml
+results:
+  - policy: delete-stale-sbom-reports
+    isDeletingPolicy: true
+    kind: SbomReport
+    resources: [apps/stale-report, apps/stale-report-without-timestamp]
+    result: pass
+  - policy: delete-stale-sbom-reports
+    isDeletingPolicy: true
+    kind: SbomReport
+    resources: [apps/old-but-refreshed-report]
+    result: fail
