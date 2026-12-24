@@ -25,10 +25,10 @@ jobs:
       fail-fast: false
       matrix:
         # The two -config overlays validate standalone: kubeconform checks
-        # resource shape against its own schema catalog (default + generated
-        # Argo schemas + datreeio for the remaining third-party CRDs),
-        # not against CRDs actually present in the same build, so the
-        # base overlay's operators don't need to be in this same pass.
+        # resource shape against its own schema catalog (schemas/ plus the
+        # generated Argo schemas), not against CRDs actually present in the
+        # same build, so the base overlay's operators don't need to be in
+        # this same pass.
         overlay: [1-node, 3-node, 1-node-config, 3-node-config]
 
     steps:
@@ -90,6 +90,11 @@ jobs:
           # status is kubeconform's alone, and kubeconform given an empty stream
           # exits 0 -- the job would go green having validated nothing.
           set -o pipefail
+          # Schemas come from the repository, nothing is downloaded here. A new
+          # resource type fails as "could not find schema": add it with
+          # `python -m scripts.ci.kube_schemas sync`. There is no
+          # -ignore-missing-schemas, so nothing is passed over silently.
+          skip="$(python3 -m scripts.ci.kube_schemas skip)"
           # Build the full rendered manifest, then strip SOPS-encrypted documents
           # before feeding to kubeconform — SOPS adds a root-level `sops:` key
           # that would trigger strict-mode failures on every secret.
@@ -99,10 +104,9 @@ jobs:
           kubectl kustomize --load-restrictor LoadRestrictionsNone cluster/overlays/${{ matrix.overlay }} \
             | yq 'select(.sops == null)' \
             | kubeconform \
-                -schema-location default \
+                -schema-location 'schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
                 -schema-location "$CRD_SCHEMA_DIR/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-                -ignore-missing-schemas \
+                -skip "$skip" \
                 -strict \
                 -summary \
                 -output pretty \
