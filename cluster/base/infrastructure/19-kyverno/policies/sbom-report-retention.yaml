@@ -1,0 +1,19 @@
+# SBOM reports are the largest objects in etcd and the API server's cache, and
+# trivy-operator never expires them. Age is counted from the last write, so a
+# report that is still being refreshed is kept however long ago it was created.
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: delete-stale-sbom-reports
+spec:
+  schedule: "37 3 * * *"
+  deletionPropagationPolicy: Background
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [aquasecurity.github.io]
+        apiVersions: [v1alpha1]
+        operations: ["*"]
+        resources: [sbomreports, clustersbomreports]
+  conditions:
+    - name: not-written-for-thirty-days
+      expression: "time.now() - timestamp(has(object.report) && has(object.report.updateTimestamp) ? object.report.updateTimestamp : object.metadata.creationTimestamp) > duration('720h')"

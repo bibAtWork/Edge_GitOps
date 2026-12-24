@@ -1,0 +1,25 @@
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: SbomReport
+metadata:
+  name: stale-report
+  namespace: apps
+  creationTimestamp: "2020-01-01T00:00:00Z"
+report:
+  updateTimestamp: "2020-02-01T00:00:00Z"
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: SbomReport
+metadata:
+  name: stale-report-without-timestamp
+  namespace: apps
+  creationTimestamp: "2020-01-01T00:00:00Z"
+report: {}
+---
+apiVersion: aquasecurity.github.io/v1alpha1
+kind: SbomReport
+metadata:
+  name: old-but-refreshed-report
+  namespace: apps
+  creationTimestamp: "2020-01-01T00:00:00Z"
+report:
+  updateTimestamp: "2099-01-01T00:00:00Z"
