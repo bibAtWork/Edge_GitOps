@@ -397,8 +397,10 @@ spec:
                   value: "rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
 
     # restic -> a scratch archive in the local bucket, where the scratch cluster's
-    # recovery reads it. --verify re-reads every restored file against its blob
-    # hashes, so what is uploaded is exactly what was backed up.
+    # recovery reads it. Each file is streamed, never written to a disk on the way:
+    # restic checks every blob it reads against its hash, a failed or short read
+    # fails the step, and the sizes of what arrived are compared with the
+    # snapshot's listing.
     - name: upload-scratch-archive
       retryStrategy:
         limit: 2
@@ -414,21 +416,24 @@ spec:
           - name: snapshot
       activeDeadlineSeconds: 7200
       volumes:
-        - name: restore
-          emptyDir:
-            sizeLimit: 20Gi
+        - name: tools
+          emptyDir: {}
         - name: tmp
           emptyDir: {}
       initContainers:
-        - name: restore
+        # Lists what to stream, and hands restic to the uploader: the rclone image
+        # has no restic and the restic image no rclone.
+        - name: list
           image: docker.io/restic/restic:0.20.0
           command: ["/bin/sh", "-c"]
           args:
             - |
               set -eu
               SRV="{{inputs.parameters.cluster}}"
-              restic -o s3.bucket-lookup=path -o s3.region=us-east-1 restore "{{inputs.parameters.snapshot}}" --target /restore --verify --no-lock
-              [ -d "/restore/$SRV/base" ] && [ -d "/restore/$SRV/wals" ] || { echo "the snapshot holds no barman archive for $SRV"; exit 1; }
+              cp /usr/bin/restic /tools/restic
+              restic -o s3.bucket-lookup=path -o s3.region=us-east-1 ls -l --no-lock "{{inputs.parameters.snapshot}}" > /tmp/listing
+              awk '$1 ~ /^-/ {print $4, $7}' /tmp/listing > /tools/files
+              grep -q " /$SRV/base/" /tools/files && grep -q " /$SRV/wals/" /tools/files || { echo "the snapshot holds no barman archive for $SRV"; exit 1; }
           envFrom:
             - secretRef:
                 name: restic-local
@@ -438,8 +443,8 @@ spec:
             - name: HOME
               value: /tmp
           volumeMounts:
-            - name: restore
-              mountPath: /restore
+            - name: tools
+              mountPath: /tools
             - name: tmp
               mountPath: /tmp
           resources:
@@ -459,12 +464,24 @@ spec:
         command: ["/bin/sh", "-c"]
         args:
           - |
-            set -eu
+            set -euo pipefail
             SRV="{{inputs.parameters.cluster}}"
             S="rpc-{{=sprig.trunc(8, workflow.uid)}}-{{inputs.parameters.dataset}}"
-            rclone copy "/restore/$SRV" "local:recovery/restore-test/$S"
-            echo "scratch archive restore-test/$S: $(rclone lsf -R --files-only "local:recovery/restore-test/$S" | wc -l | tr -d ' ') files"
+            DEST="local:recovery/restore-test/$S"
+            while read -r SIZE FILE <&3; do
+              /tools/restic -o s3.bucket-lookup=path -o s3.region=us-east-1 dump --no-lock "{{inputs.parameters.snapshot}}" "$FILE" < /dev/null \
+                | rclone rcat --size "$SIZE" "$DEST/${FILE#/$SRV/}"
+            done 3< /tools/files
+            sed "s| /$SRV/| |" /tools/files | LC_ALL=C sort > /tmp/expected
+            rclone lsf -R --files-only --format sp --separator ' ' "$DEST" | LC_ALL=C sort > /tmp/arrived
+            cmp -s /tmp/expected /tmp/arrived || { echo "the scratch archive differs from the snapshot"; diff /tmp/expected /tmp/arrived || true; exit 1; }
+            echo "scratch archive restore-test/$S: $(wc -l < /tmp/arrived | tr -d ' ') files"
+        envFrom:
+          - secretRef:
+              name: restic-local
         env:
+          - name: RESTIC_CACHE_DIR
+            value: /tmp/cache
           - name: HOME
             value: /tmp
           - name: RCLONE_CONFIG_LOCAL_TYPE
@@ -486,17 +503,17 @@ spec:
                 name: restic-local
                 key: AWS_SECRET_ACCESS_KEY
         volumeMounts:
-          - name: restore
-            mountPath: /restore
+          - name: tools
+            mountPath: /tools
             readOnly: true
           - name: tmp
             mountPath: /tmp
         resources:
           requests:
-            cpu: 20m
-            memory: 64Mi
+            cpu: 50m
+            memory: 128Mi
           limits:
-            memory: 512Mi
+            memory: 1Gi
         securityContext:
           readOnlyRootFilesystem: true
           allowPrivilegeEscalation: false

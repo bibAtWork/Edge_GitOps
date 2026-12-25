@@ -161,23 +161,42 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       volumes:
-        - name: restore
-          emptyDir:
-            sizeLimit: 10Gi
+        - name: tools
+          emptyDir: {}
         - name: tmp
           emptyDir: {}
+      initContainers:
+        - name: tools
+          image: docker.io/restic/restic:0.20.0
+          command: ["/bin/cp", "/usr/bin/restic", "/tools/restic"]
+          volumeMounts:
+            - name: tools
+              mountPath: /tools
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
       container:
-        image: docker.io/restic/restic:0.20.0
+        # Not the restic image: its tar cannot hand each file to a command, and
+        # that is what lets the restored tree be hashed without writing it out.
+        image: docker.io/rancher/kuberlr-kubectl:v9.0.7
         command: ["/bin/sh", "-c"]
         args:
           - |
-            set -eu
-            restic -o s3.bucket-lookup=path -o s3.region=us-east-1 restore "{{inputs.parameters.snapshot}}" --target /restore --verify --no-lock
-            [ -d /restore/stage ] || { echo "restored snapshot has no object tree"; exit 1; }
-            cd /restore/stage
-            GOT="$(find . -type f -exec sha256sum '{}' + | LC_ALL=C sort | sha256sum | cut -d ' ' -f1)"
+            set -euo pipefail
+            /tools/restic -o s3.bucket-lookup=path -o s3.region=us-east-1 dump --no-lock --archive tar "{{inputs.parameters.snapshot}}" /stage \
+              | tar -xf - --to-command='printf "%s  ./%s\n" "$(sha256sum | cut -d " " -f1)" "${TAR_FILENAME#stage/}"' > /tmp/sums
+            [ -s /tmp/sums ] || { echo "restored snapshot has no object tree"; exit 1; }
+            GOT="$(LC_ALL=C sort /tmp/sums | sha256sum | cut -d ' ' -f1)"
             [ "$GOT" = "{{inputs.parameters.digest}}" ] || { echo "restored object content differs from staged source"; exit 1; }
-            echo "restored object tree matches staged source SHA-256 digest"
+            echo "restored object tree matches staged source SHA-256 digest ($(wc -l < /tmp/sums | tr -d ' ') files)"
         envFrom:
           - secretRef:
               name: restic-local
@@ -187,8 +206,9 @@ spec:
           - name: HOME
             value: /tmp
         volumeMounts:
-          - name: restore
-            mountPath: /restore
+          - name: tools
+            mountPath: /tools
+            readOnly: true
           - name: tmp
             mountPath: /tmp
         resources:
