@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Keep the pinned Longhorn images inside the cohort the chart release was built for.
+"""Keep the pinned Longhorn images inside the lines the chart release was built for.
 
-The four longhorn-* images are one release with the chart, so they must equal its defaults.
-The six CSI sidecars are republished by longhornio as dated rebuilds (v4.13.1-20261210) to
-pick up base-image fixes between Longhorn releases. They are maintained separately (ADR-009):
-a pin may be ahead of the chart's default by a newer rebuild or a patch release, never behind
-it and never on another minor or major, which longhornio has not matched to this Longhorn.
+The four longhorn-* images are one release: all four carry the same tag, on the chart's minor
+line and never older than the chart's, so a newer patch may arrive as an image update. A new
+minor needs the CRDs its chart carries, and Longhorn cannot be downgraded.
+The six CSI sidecars are republished by longhornio between Longhorn releases. They are
+maintained separately (ADR-009): a pin may be ahead of the chart's default within its major,
+never behind it.
 """
 import argparse
 import os
@@ -35,15 +36,33 @@ def _sidecar(tag):
     return (int(match["major"]), int(match["minor"])), (int(match["patch"]), int(match["build"] or 0))
 
 
+def _release_image(component, actual, expected):
+    errors = []
+    name = f"image.longhorn.{component}"
+    if actual.get("repository") != expected["repository"]:
+        errors.append(f"{name}.repository: pinned {actual.get('repository')!r}, chart {expected['repository']!r}")
+    tag = actual.get("tag")
+    if tag == expected["tag"]:
+        return errors
+    pin, chart = _sidecar(tag), _sidecar(expected["tag"])
+    if pin is None or chart is None:
+        errors.append(f"{name}.tag: cannot order pinned {tag!r} against chart {expected['tag']!r}")
+    elif pin[0] != chart[0]:
+        errors.append(f"{name}.tag: pinned {tag!r} is another minor or major than chart {expected['tag']!r}")
+    elif pin[1] < chart[1]:
+        errors.append(f"{name}.tag: pinned {tag!r} is older than chart {expected['tag']!r}")
+    return errors
+
+
 def mismatches(pinned, chart_defaults):
     errors = []
+    tags = {}
     for component in RELEASE_IMAGES:
         actual = pinned.get("longhorn", {}).get(component, {})
-        expected = chart_defaults["longhorn"][component]
-        for field in ("repository", "tag"):
-            if actual.get(field) != expected[field]:
-                errors.append(f"image.longhorn.{component}.{field}: "
-                              f"pinned {actual.get(field)!r}, chart {expected[field]!r}")
+        errors += _release_image(component, actual, chart_defaults["longhorn"][component])
+        tags[component] = actual.get("tag")
+    if not errors and len(set(tags.values())) > 1:
+        errors.append(f"image.longhorn: the four images are one release, pinned {tags}")
     for component in SIDECAR_IMAGES:
         actual = pinned.get("csi", {}).get(component, {})
         expected = chart_defaults["csi"][component]
@@ -54,9 +73,9 @@ def mismatches(pinned, chart_defaults):
         pin, chart = _sidecar(actual.get("tag")), _sidecar(expected["tag"])
         if pin is None or chart is None:
             errors.append(f"{name}: cannot order pinned {actual.get('tag')!r} against chart {expected['tag']!r}")
-        elif pin[0] != chart[0]:
-            errors.append(f"{name}: pinned {actual['tag']!r} is another minor or major than chart {expected['tag']!r}")
-        elif pin[1] < chart[1]:
+        elif pin[0][0] != chart[0][0]:
+            errors.append(f"{name}: pinned {actual['tag']!r} is another major than chart {expected['tag']!r}")
+        elif pin < chart:
             errors.append(f"{name}: pinned {actual['tag']!r} is older than chart {expected['tag']!r}")
     return errors
 

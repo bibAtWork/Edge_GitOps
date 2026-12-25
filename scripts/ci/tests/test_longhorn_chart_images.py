@@ -1,4 +1,4 @@
-"""The Longhorn image cohort check: release images follow the chart, sidecars may run newer rebuilds."""
+"""The Longhorn image check: how far images may run ahead of the chart, and never behind it."""
 import copy
 import json
 from pathlib import Path
@@ -53,12 +53,22 @@ class SidecarsAreMaintainedSeparately(unittest.TestCase):
     def test_an_older_patch_release_is_refused(self):
         self.assertEqual(len(check.mismatches(pinned(csi__provisioner="v4.13.0-20270101"), CHART)), 1)
 
-    def test_another_minor_or_major_is_refused_even_when_newer(self):
-        for tag in ("v4.14.0-20270101", "v5.0.0-20270101", "v4.12.9-20270101"):
+    def test_a_newer_minor_of_a_sidecar_passes(self):
+        for tag in ("v4.14.0", "v4.14.0-20270101"):
+            with self.subTest(tag=tag):
+                self.assertEqual(check.mismatches(pinned(csi__livenessProbe=tag), CHART), [])
+
+    def test_another_major_of_a_sidecar_is_refused_even_when_newer(self):
+        for tag in ("v5.0.0-20270101", "v3.99.9-20270101"):
             with self.subTest(tag=tag):
                 errors = check.mismatches(pinned(csi__livenessProbe=tag), CHART)
                 self.assertEqual(len(errors), 1)
-                self.assertIn("minor or major", errors[0])
+                self.assertIn("major", errors[0])
+
+    def test_an_older_minor_of_a_sidecar_is_refused(self):
+        errors = check.mismatches(pinned(csi__livenessProbe="v4.12.9-20270101"), CHART)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("older", errors[0])
 
     def test_a_tag_that_cannot_be_ordered_is_refused_not_guessed_at(self):
         for tag in ("latest", "v4.13", "4.13.1-20261210", "v4.13.1-rc1", ""):
@@ -87,20 +97,50 @@ class SidecarsAreMaintainedSeparately(unittest.TestCase):
         self.assertEqual(len(check.mismatches(pinned(), odd)), 1)
 
 
-class ReleaseImagesStayWithTheChart(unittest.TestCase):
-    def test_a_release_image_ahead_of_the_chart_is_refused(self):
-        # The four longhorn-* images are one release; a newer manager alone is version skew.
+def release(tag):
+    """The chart defaults with all four release images at `tag`."""
+    return pinned(**{f"longhorn__{component}": tag for component in check.RELEASE_IMAGES})
+
+
+class ReleaseImagesStayOnTheChartsMinor(unittest.TestCase):
+    def test_a_newer_patch_of_the_whole_release_passes(self):
+        self.assertEqual(check.mismatches(release("v1.13.2"), CHART), [])
+
+    def test_one_release_image_alone_ahead_is_version_skew(self):
         errors = check.mismatches(pinned(longhorn__manager="v1.13.2"), CHART)
         self.assertEqual(len(errors), 1)
-        self.assertIn("image.longhorn.manager.tag", errors[0])
+        self.assertIn("one release", errors[0])
 
-    def test_a_release_image_behind_the_chart_is_refused(self):
-        self.assertEqual(len(check.mismatches(pinned(longhorn__engine="v1.13.0"), CHART)), 1)
+    def test_another_minor_or_major_needs_the_chart(self):
+        for tag in ("v1.14.0", "v2.0.0", "v1.12.9"):
+            with self.subTest(tag=tag):
+                errors = check.mismatches(release(tag), CHART)
+                self.assertEqual(len(errors), 4)
+                self.assertTrue(all("minor or major" in e for e in errors))
+
+    def test_an_older_patch_is_refused(self):
+        errors = check.mismatches(release("v1.13.0"), CHART)
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(all("older" in e for e in errors))
+
+    def test_an_unorderable_release_tag_is_refused(self):
+        errors = check.mismatches(release("latest"), CHART)
+        self.assertEqual(len(errors), 4)
+        self.assertTrue(all("cannot order" in e for e in errors))
 
     def test_every_release_image_is_checked(self):
         for component in check.RELEASE_IMAGES:
             with self.subTest(component=component):
-                self.assertEqual(len(check.mismatches(pinned(**{f"longhorn__{component}": "v9.9.9"}), CHART)), 1)
+                errors = check.mismatches(pinned(**{f"longhorn__{component}": "v9.9.9"}), CHART)
+                self.assertEqual(len(errors), 1)
+                self.assertIn(component, errors[0])
+
+    def test_a_release_image_from_another_repository_is_refused(self):
+        moved = pinned()
+        moved["longhorn"]["engine"]["repository"] = "example/longhorn-engine"
+        errors = check.mismatches(moved, CHART)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("repository", errors[0])
 
     def test_a_missing_release_pin_is_refused(self):
         stripped = pinned()
@@ -142,14 +182,14 @@ class RenovateKeepsTheSidecarsCurrent(unittest.TestCase):
                     names = (image["repository"], "docker.io/" + image["repository"])
                     self.assertEqual(any(p.search(n) for p in patterns for n in names), wanted)
 
-    def test_the_sidecar_rule_keeps_minor_and_major_steps_out_of_the_group(self):
+    def test_the_sidecar_rule_keeps_only_major_steps_out(self):
         # A rule that also limits update types cannot carry the versioning: Renovate needs the
         # versioning to classify an update, so the limit is a second rule with the same names.
         names = self.sidecar_rule()["matchPackageNames"]
         limits = [r for r in self.config["packageRules"]
                   if r.get("matchPackageNames") == names and r.get("matchUpdateTypes")]
         self.assertEqual(len(limits), 1)
-        self.assertEqual(sorted(limits[0]["matchUpdateTypes"]), ["major", "minor"])
+        self.assertEqual(limits[0]["matchUpdateTypes"], ["major"])
         self.assertIs(limits[0]["enabled"], False)
         self.assertNotIn("versioning", limits[0])
 

@@ -511,7 +511,7 @@
       "groupName": "seaweedfs"
     },
     {
-      "description": "Longhorn's ten images move as one group. The four longhorn-* images are one release, and the six CSI sidecars are republished by longhornio and version-matched to it. Only patch updates may auto-merge after the image gate and required checks pass.",
+      "description": "Longhorn's ten images move as one group. The four longhorn-* images are one release, and the six CSI sidecars are republished by longhornio. Everything below an image major may auto-merge after the image gate and required checks pass.",
       "matchPackageNames": [
         "longhorn",
         "/^(docker[.]io/)?longhornio//"
@@ -526,13 +526,12 @@
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<build>\\d+))?$"
     },
     {
-      "description": "A sidecar on another minor or major than the chart's was not matched to this Longhorn by longhornio. Only rebuilds and patch releases are proposed; a new minor arrives with the chart that ships it, where the cohort check compares it with the chart's own defaults.",
+      "description": "A new major of a sidecar arrives only with the chart that ships it. Rebuilds, patch and minor releases are proposed and merge like other image updates.",
       "matchPackageNames": [
         "/^(docker[.]io/)?longhornio/(csi-|livenessprobe)/"
       ],
       "matchUpdateTypes": [
-        "major",
-        "minor"
+        "major"
       ],
       "enabled": false
     },

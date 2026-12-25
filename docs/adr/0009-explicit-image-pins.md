@@ -131,9 +131,9 @@ republishes its six CSI sidecars as dated rebuilds of the same upstream release
 at its release. Docker ordering cannot compare two tags with different suffixes, so Renovate never
 proposed a rebuild, and a chart bump that did carry a new one could not be matched by the pin it
 produced: the cohort check failed that update for fifteen days. The sidecars now have a versioning
-that reads the rebuild date as a build number. They may run ahead of the chart's default by a newer
-rebuild or a patch release, never behind it and never on another minor or major; the four
-`longhorn-*` images, which are one release with the chart, still equal its defaults. The
+that reads the rebuild date as a build number. They may run ahead of the chart's default within
+the same major, never behind it; the four `longhorn-*` images, which are one release with the
+chart, stay on its minor line and may carry a newer patch, all four alike. The
 rebuild is classified as a patch step by the image gate, so it keeps the review the critical
 platform scope requires and no more.
 
