@@ -31,6 +31,10 @@ class QualifyingDiffTest(unittest.TestCase):
         self.assertEqual(policy.workload_update(diff("0.0.39", "0.0.40")),
                          policy.WorkloadUpdate("local-path", f"{REPOSITORY}:v0.0.39", f"{REPOSITORY}:v0.0.40"))
 
+    def test_a_minor_release_qualifies_because_the_canary_judges_it_the_same_way(self):
+        self.assertEqual(policy.workload_update(diff("0.0.39", "0.1.0")),
+                         policy.WorkloadUpdate("local-path", f"{REPOSITORY}:v0.0.39", f"{REPOSITORY}:v0.1.0"))
+
     def test_everything_else_stays_with_a_human(self):
         extra = diff("0.0.39", "0.0.40")
         extra[0]["patch"] += f"\n-          image: {REPOSITORY}:v0.0.39\n+          image: {REPOSITORY}:v0.0.40"
@@ -38,7 +42,6 @@ class QualifyingDiffTest(unittest.TestCase):
             "filename": "cluster/base/infrastructure/00-local-path-provisioner/config/helperPod.yaml",
             "status": "modified", "patch": "@@ -1 +1 @@\n-    image: busybox:1.37\n+    image: busybox:1.38"}]
         cases = {
-            "minor": diff("0.0.39", "0.1.0"),
             "major": diff("0.0.39", "1.0.0"),
             "downgrade": diff("0.0.39", "0.0.38"),
             "same version": diff("0.0.39", "0.0.39"),
@@ -53,10 +56,11 @@ class QualifyingDiffTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(policy.workload_update(files))
 
-    def test_the_review_selects_the_candidate_and_holds_anything_but_a_patch(self):
-        old, new = f"{REPOSITORY}:v0.0.39", f"{REPOSITORY}:v0.0.40"
-        self.assertEqual(review.selected_image("local-path", (old, new), REPOSITORY), new)
-        for bad in (f"{REPOSITORY}:v0.1.0", f"{REPOSITORY}:v1.0.0", f"{REPOSITORY}:0.0.40", f"{REPOSITORY}:v0.0.38"):
+    def test_the_review_selects_the_candidate_within_its_major(self):
+        old = f"{REPOSITORY}:v0.0.39"
+        for new in (f"{REPOSITORY}:v0.0.40", f"{REPOSITORY}:v0.1.0"):
+            self.assertEqual(review.selected_image("local-path", (old, new), REPOSITORY), new)
+        for bad in (f"{REPOSITORY}:v1.0.0", f"{REPOSITORY}:0.0.40", f"{REPOSITORY}:v0.0.38"):
             with self.subTest(bad), self.assertRaises(ValueError):
                 review.selected_image("local-path", (old, bad), REPOSITORY)
 

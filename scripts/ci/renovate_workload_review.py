@@ -60,8 +60,6 @@ def selected_image(profile, refs, repository):
     before, after = version(old[1]), version(new[1])
     if before[0] != after[0] or after <= before:
         raise ValueError("Expected a forward same-major image update")
-    if profile in {"dagster", "local-path"} and before[:2] != after[:2]:
-        raise ValueError(f"{profile} smoke tests cover patch releases")
     if profile == "keycloak" and old[2] != new[2]:
         raise ValueError("Keycloak target version changed")
     return new[0]

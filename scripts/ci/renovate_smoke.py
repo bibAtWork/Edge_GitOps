@@ -167,9 +167,13 @@ if __name__ == "__main__":
     config = box.file("dagster.yaml", yaml.safe_dump({
         "storage": {"postgres": {"postgres_url": {"env": "DAGSTER_POSTGRES_URL"}}},
     }))
-    box.run(image, "-ec", "mkdir -p /tmp/dagster && cp /case/dagster.yaml /tmp/dagster/ && python /case/dagster_case.py",
-            entrypoint="/bin/sh", mounts=[(fixture, "/case/dagster_case.py"), (config, "/case/dagster.yaml")],
-            env={"DAGSTER_HOME": "/tmp/dagster", "DAGSTER_POSTGRES_URL": f"postgresql://postgres:{credential}@postgres/postgres"})
+    # The deployed release creates the storage schema, as the cluster's database has it. The
+    # candidate then has to run against it unmigrated: the rollout runs no migration either.
+    for release in (read("previous"), image):
+        box.run(release, "-ec", "mkdir -p /tmp/dagster && cp /case/dagster.yaml /tmp/dagster/ && python /case/dagster_case.py",
+                entrypoint="/bin/sh", mounts=[(fixture, "/case/dagster_case.py"), (config, "/case/dagster.yaml")],
+                env={"DAGSTER_HOME": "/tmp/dagster",
+                     "DAGSTER_POSTGRES_URL": f"postgresql://postgres:{credential}@postgres/postgres"})
 
 
 def otel(box, image, read):
@@ -269,7 +273,7 @@ def local_path(context, image, head, directory):
 
 
 def fixture(profile, base, read_at):
-    from scripts.ci.renovate_workload_review import INFRA, OTEL, pod
+    from scripts.ci.renovate_workload_review import DAGSTER, INFRA, OTEL, pod
 
     if profile == "otel":
         return lambda role: read_at(base, f"{OTEL}/{role}-configmap.yaml")[0]["data"]["config.yaml"]
@@ -283,7 +287,8 @@ def fixture(profile, base, read_at):
         if not re.fullmatch(r"4\.\d+\.0", pinned):
             raise ValueError("Check the SeaweedFS fixture version against the deployed chart")
         return lambda _: "docker.io/chrislusf/seaweedfs:" + pinned.rsplit(".", 1)[0]
-    return lambda _: "docker.io/library/postgres:16.15-bookworm"
+    deployed = pod("Deployment", read_at(base, DAGSTER))["containers"][0]["image"]
+    return {"postgres": "docker.io/library/postgres:16.15-bookworm", "previous": deployed}.__getitem__
 
 
 def verify(profile, image, base, read_at, directory, head=None, context=None):

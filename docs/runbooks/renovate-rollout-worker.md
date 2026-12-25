@@ -129,14 +129,16 @@ The pilot also merges workload image updates whose diff qualifies under
 exactly the files of one profile (today Dagster, the OTel collector, the S3
 bucket-init Job and the local-path provisioner) and changes only that
 profile's image: forward, within the same major and minor version (the
-bucket-init Job: the same major), on every image line of the profile. CI and the maintainer apply that
+bucket-init Job and the local-path provisioner: the same major), on every image
+line of the profile. CI and the maintainer apply that
 one file, so the attestation never depends on a PR number. The worker then
 requires the isolated preflight, the CI and security attestation for the exact
 head and base, and a healthy baseline, and verifies after the merge that Flux
 applied the revision and every target runs the image the diff named. A minor
-or major bump, or any other edited line, stays in human review. OTel ships
-breaking changes in 0.x minors, so its usual releases are never eligible. A
-Renovate branch whose earlier merge regressed returns to a human.
+of Dagster or OTel does not qualify here: in non-major scope it merges as an
+ordinary update, once its preflight passed, and is judged by the cluster's
+health. A major stays with a human, and a Renovate branch whose earlier merge
+regressed returns to a human.
 
 The local-path provisioner is verified by what it does, not by its pods. CI
 replaces the provisioner of an isolated cluster with the PR's manifests,
@@ -190,7 +192,9 @@ component profile. Check the `Run the workload preflight` step for the result.
 The images run with synthetic credentials and fixtures on isolated Docker
 networks, and ExternalDNS schema validation uses a disposable Kubernetes API.
 
-The Dagster fixture runs a synthetic job against PostgreSQL. The collector
+The Dagster fixture runs a synthetic job against PostgreSQL, first with the
+deployed release and then with the candidate on the storage that one created:
+a release that needs a schema migration fails there. The collector
 fixture validates both deployed configurations and observes synthetic delivery
 through both collectors. ExternalDNS and Node Exporter compare rendered charts,
 AWS CLI exercises create and HEAD against disposable SeaweedFS, and the
