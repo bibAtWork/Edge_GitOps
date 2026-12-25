@@ -42,6 +42,18 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "The Kyverno CLI the policy regression tests download: the release tag and the archive's SHA256, one pair per platform. Grouped with the controller images below, because the tests require the CLI of the deployed release.",
+      "managerFilePatterns": [
+        "/^scripts/ci/kyverno-cli-checksums\\.json$/"
+      ],
+      "matchStrings": [
+        "\"version\":\\s*\"(?<currentValue>v[\\d.]+)\",\\s*\"sha256\":\\s*\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "kyverno/kyverno"
+    },
+    {
+      "customType": "regex",
       "description": "The system-upgrade-controller's kubectl Job image lives in a post-rendered ConfigMap string, not an image field the Kubernetes manager reads. Track it with the same dependency name as the working kuberlr gates so Renovate updates them together.",
       "managerFilePatterns": [
         "/^cluster/base/infrastructure/15-system-upgrade-controller/operator/helmrelease\\.yaml$/"
@@ -490,6 +502,7 @@
       "description": "Kyverno ships five images from one release -- four controllers plus the admission init container -- and the chart that wires them. ADR-009 requires they move as one change: a deployment running mismatched Kyverno components is a worse failure than one that is a version behind.",
       "matchPackageNames": [
         "kyverno",
+        "kyverno/kyverno",
         "/^reg[.]kyverno[.]io/kyverno//"
       ],
       "groupName": "kyverno"

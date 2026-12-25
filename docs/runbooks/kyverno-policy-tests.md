@@ -27,10 +27,12 @@ reports and every workload template, then add admission pass/fail fixtures for
 it. A failing rollout can be reverted by removing that namespace from the
 enforcement selector and returning it to the Audit selector in the same PR.
 
-When upgrading Kyverno, record the Linux and Windows x86_64 archive SHA256 sums
-from the official release's `checksums.txt` in
-`scripts/ci/kyverno-cli-checksums.json`, and run the suite with that CLI version.
-The runner verifies the downloaded archive and refuses version skew. Flux image
+The downloaded archive has to match the SHA256 pinned in
+`scripts/ci/kyverno-cli-checksums.json` and carry a cosign signature of Kyverno's
+release workflow for that tag. CI requires cosign; without it, a local run checks
+the SHA256 alone and says so. Renovate moves both pins in the same update as the
+controller images, so an upgrade needs no manual step here. The runner refuses
+version skew. Flux image
 signing trust continues to use the separate Flux image signature check.
 
 The CLI constructs real admission-shaped CEL requests: DELETE has `object: null`
