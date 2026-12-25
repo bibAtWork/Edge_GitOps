@@ -3,18 +3,44 @@ import unittest
 from unittest.mock import patch
 
 from scripts.ci import renovate_otel_probe as telemetry
+from scripts.ci import renovate_smoke as smoke
 from scripts.ci import renovate_workload_review as review
 
 
 class ScopeTest(unittest.TestCase):
-    def test_dagster_requires_an_exact_patch_and_digest(self):
+    def test_dagster_requires_a_digest_and_stays_in_its_major(self):
         repository = "docker.io/dagster/dagster-k8s"
         old = f"{repository}:1.13.30@sha256:" + "a" * 64
         new = f"{repository}:1.13.31@sha256:" + "b" * 64
         self.assertEqual(review.selected_image("dagster", (old, new), repository), new)
-        for bad in (new.split("@")[0], new.replace("1.13.31", "1.14.0"), new.replace("docker.io", "example.org")):
+        minor = new.replace("1.13.31", "1.14.0")
+        self.assertEqual(review.selected_image("dagster", (old, minor), repository), minor)
+        for bad in (new.split("@")[0], new.replace("1.13.31", "2.0.0"), new.replace("1.13.31", "1.12.9"),
+                    new.replace("docker.io", "example.org")):
             with self.subTest(candidate=bad), self.assertRaises(ValueError):
                 review.selected_image("dagster", (old, bad), repository)
+
+    def test_dagster_runs_the_candidate_on_the_schema_of_the_deployed_release(self):
+        deployed = "docker.io/dagster/dagster-k8s:1.13.35@sha256:" + "a" * 64
+        read_at = lambda revision, file: [{"kind": "Deployment", "spec": {"template": {"spec": {
+            "containers": [{"image": deployed if revision == "base" else "candidate"}]}}}}]
+        fixture = smoke.fixture("dagster", "base", read_at)
+        self.assertEqual(fixture("previous"), deployed)
+        runs = []
+
+        class Box:
+            network, containers = "n", []
+
+            def file(self, name, _):
+                return name
+
+            def run(self, image, *arguments, **options):
+                runs.append((image, options["env"]["DAGSTER_POSTGRES_URL"]))
+
+        with patch.object(smoke, "docker"):
+            smoke.dagster(Box(), "candidate", fixture)
+        self.assertEqual([image for image, _ in runs], [deployed, "candidate"])
+        self.assertEqual(len({database for _, database in runs}), 1)
 
     def test_keycloak_import_cli_cannot_change_its_target_version(self):
         repository = "docker.io/adorsys/keycloak-config-cli"

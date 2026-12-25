@@ -48,10 +48,9 @@ POLICIES = (
     # and Flux re-creates it on every image change, so the rollout is itself a test.
     Policy("aws-cli", "amazon/aws-cli", ((AWS_CLI_JOB, 1),), False, step="minor"),
     # Every rollout is replayed in CI on the candidate image and again on the cluster by a
-    # canary that creates and deletes a real volume. Pre-1.0 minors change behaviour, so
-    # only the patch level (0.0.x) qualifies.
+    # canary that creates and deletes a real volume, so a changed minor is judged the same way.
     Policy("local-path", "docker.io/rancher/local-path-provisioner", ((LOCAL_PATH, 1),), False,
-           tag_prefix="v"),
+           step="minor", tag_prefix="v"),
 )
 
 
