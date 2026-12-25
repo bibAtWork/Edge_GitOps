@@ -51,16 +51,16 @@ three different places, only one of which appears in a diff:
 | --- | --- | --- |
 | `static` | values pins — any mapping carrying a non-empty `repository` + `tag` | the pins ADR-009 requires; the old grep saw none of these |
 | `rendered` | `helm template` at the pinned chart version, with our values applied | an image this repository never mentions, and a chart that moves its own registry or repository between versions |
-| `appVersion` | the chart's own idea of the app version, vs the pin that overrides it | a chart bump that moves `appVersion` *past* a frozen pin — which produces no image diff at all |
+| `appVersion` | the chart's own idea of the app version, vs the pin that overrides it | a chart written for a newer application than the pin — reported, not blocking |
 
 The static rule is structural — *any* mapping with `repository` and `tag`, whatever its
 parent key is called. Keying on a block named `image` would miss ten of Longhorn's pins,
 which live under `engine`, `instanceManager`, `attacher`, `provisioner` and five more.
 
-Rendering covers 22 of 23 HelmReleases. `tailscale-operator` is skipped and says so in the
-PR comment, because its `valuesFrom` lives in a Secret that does not exist in CI. Renders
-use Helm 3.x deliberately: helm-controller renders with Helm 3, and a gate that renders
-differently from the cluster answers a question nobody asked.
+Releases that take part of their values from the cluster (`valuesFrom`: Grafana's alert rules,
+the Tailscale operator's credentials) are rendered with the inline values, which are the ones
+that name images. Renders use Helm: a gate that renders differently from the cluster answers a
+question nobody asked.
 
 Identical references are scanned once. Where a pin fully decides the image, `static` and
 `rendered` resolve to the same pair, and the report shows `rendered, static` on one row —
@@ -71,7 +71,7 @@ confirmation that both paths agree, not a hidden duplicate.
 ```mermaid
 flowchart TD
     A["Renovate opens/updates a PR"] --> B{"minor-update or\nsecurity label?"}
-    B -- no --> Z["gate does not run\n(majors never reach it)"]
+    B -- no --> Z["gate does not run\n(image majors never reach it)"]
     B -- yes --> R["Resolve image sets at\nBASE and HEAD"]
     R --> R1["plain manifests:\nimage: scalars"]
     R --> R2["HelmRelease:\nstatic + rendered + appVersion"]
@@ -89,9 +89,9 @@ flowchart TD
     G -- yes --> J
     G -- no --> H{"3c: new CVSS ≤ old?"}
     H -- no --> J
-    H -- yes --> AV{"appVersion past\na static pin?"}
-    AV -- "yes / unorderable /\nunresolved" --> J
-    AV -- no --> I["Auto-merge"]
+    H -- yes --> CM{"chart major that\ncould not be rendered?"}
+    CM -- yes --> J
+    CM -- no --> I["Auto-merge"]
     I --> K{"result still\n≥ 7.0 CVSS?"}
     K -- yes --> L["Label cvss-high\n(#144)"]
     K -- no --> M["Merged clean"]
@@ -99,7 +99,7 @@ flowchart TD
 
 **Rules, precisely:**
 
-- **3a** — minor/patch version bump (never auto-merges a major)
+- **3a** — minor/patch image bump (never auto-merges an image major)
 - **3b** — no newer same-major tag exists with a strictly lower CVSS than the one proposed
   (if one does, the PR waits rather than merging something already known to be worse than
   what's about to exist). This is not theoretical: on #544 it refused Keycloak 26.3.5,
@@ -119,14 +119,16 @@ flowchart TD
   rollback: a branch cut before a newer version merged still carries the older one, and
   merging it reverts the base. The CVE test cannot catch this, because a rollback's scores
   are equal or better by construction
-- an `appVersion` that cannot be resolved, or a pin that cannot be ordered against it —
-  the old `immich-postgresql` release pinned `17-vectorchord0.3.0-pgvectors0.3.0`, which was
-  reported as unorderable rather than guessed at
-- a **major version step** (the `x` in `x.y.z`), by label or read directly from the
-  version fields, so the order in which labels arrive cannot let one through. Everything
-  below a major step is eligible, critical components included; `manual-review` still marks
-  those, but no longer holds them back. PostgreSQL's `16.15 -> 16.16` is not a major step,
-  and neither is a new digest.
+- a **chart major that cannot be rendered**, because the images it would run are unknown
+- a **major version step of an image or tool** (the `x` in `x.y.z`), by label, read directly from
+  the version fields, or found in what a chart renders, so the order in which labels arrive cannot
+  let one through. Everything below a major step is eligible, critical components included;
+  `manual-review` still marks those, but no longer holds them back. PostgreSQL's
+  `16.15 -> 16.16` is not a major step, and neither is a new digest.
+
+**A chart's own version limits nothing.** It numbers the chart, not the application: a chart may
+move by any amount, also across its major (`chart-major` label), as long as it goes forward and
+no image it runs crosses a major.
 
 Renovate itself does not merge these PRs. The Trivy workflow attests the exact head and
 base once the image gate and the required checks pass, and the cluster maintainer merges
@@ -149,7 +151,8 @@ this: in steady state a pin equals the chart's `appVersion`, so every chart bump
 Grouping narrows that window rather than closing it — two updates share a branch only when
 both are available at once, and Renovate drops members still held by `minimumReleaseAge`
 rather than holding the group back. That is exactly how zot drifted: the chart cleared the
-age gate while its image had not. The `appVersion` check is what closes it.
+age gate while its image had not. The `appVersion` comparison reports it in the PR comment;
+the pin's own update closes it, and the cluster's health after the merge judges the pair.
 
 The global 48-hour release-age gate applies when Renovate's datasource provides a release
 timestamp. With `minimumReleaseAgeBehaviour: timestamp-optional`, updates without a

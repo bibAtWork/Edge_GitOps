@@ -239,7 +239,11 @@ def _collect_rendered(node: Any, out: set) -> None:
 
 def render_release(hr: dict, repos: Dict[str, Tuple[str, bool]],
                    helm: str) -> Tuple[set, str, str]:
-    """helm template one HelmRelease. Returns (images, status, detail)."""
+    """helm template one HelmRelease. Returns (images, status, detail).
+
+    valuesFrom cannot be read outside the cluster. The releases that use it pass credentials and
+    alert rules that way, neither of which selects an image, so the inline values still name them.
+    """
     meta = hr.get("metadata") or {}
     spec = hr.get("spec") or {}
     name = meta.get("name", "release")
@@ -252,11 +256,6 @@ def render_release(hr: dict, repos: Dict[str, Tuple[str, bool]],
         return set(), "skipped", "no chart/version (chartRef or OCIRepository)"
     if src not in repos:
         return set(), "skipped", f"unknown HelmRepository {src!r}"
-    if spec.get("valuesFrom"):
-        # Values live in a ConfigMap/Secret that does not exist in CI, so a
-        # render here would apply different values than the cluster does.
-        return set(), "skipped", "valuesFrom cannot be resolved outside the cluster"
-
     url, is_oci = repos[src]
     with tempfile.TemporaryDirectory() as td:
         vf = Path(td) / "values.yaml"
@@ -448,6 +447,12 @@ def critical_version_changes(file: str, base_docs: List[Any],
         old, new = previous.get(path), proposed.get(path)
         if old == new:
             continue
+        # A chart's version numbers the chart, not what it runs. Forward is an update at any
+        # size; the images it renders are judged on their own.
+        if path.endswith(".spec.chart.spec.version"):
+            before, after = semver(old), semver(new)
+            if before and after and after >= before:
+                continue
         old_vector, new_vector = vectorchord_version(old), vectorchord_version(new)
         if (old_vector and new_vector
                 and old_vector[:2] == new_vector[:2] and new_vector >= old_vector):
@@ -532,31 +537,6 @@ def better_candidate(image: str, proposed_cvss: float, trivy: str,
     return False, f"WAIT: {best} (CVSS {best_cvss}) is better than proposed (CVSS {proposed_cvss})"
 
 
-def appversion_blocks(a: Dict[str, Any]) -> bool:
-    """Does a pin/appVersion divergence need a human, or does it heal itself?
-
-    A pin only ever falls behind within the pin's own major, or across one.
-    Within the major, the pin is independently tracked by Renovate (it is an
-    ordinary docker dependency in values) and gets its own proposal to the
-    newest matching tag on its own schedule -- blocking the *chart* bump on
-    that is holding back a change that is already safe for a gap the image
-    side closes by itself. ADR-009's actual policy line is the major: "any
-    major version step ... is already never auto-merged." A divergence that
-    crosses one is exactly that case arriving by a different path (the chart
-    ships a new major application, the pin does not), so it still needs a
-    person -- the same reason a direct major image bump would.
-
-    An unorderable or unresolved pin cannot be classified either way, so it
-    fails closed rather than being guessed at.
-    """
-    if a["verdict"] in ("unorderable", "unresolved"):
-        return True
-    if a["verdict"] != "behind":
-        return False
-    pv, avv = semver(a["pin"]), semver(a["appVersion"])
-    return not (pv and avv and pv[0] == avv[0])
-
-
 def evaluate(result: Dict[str, Any], trivy: str, crane: str,
              labels: List[str]) -> Dict[str, Any]:
     """Scan every changed pair and decide whether the PR may auto-merge."""
@@ -572,20 +552,13 @@ def evaluate(result: Dict[str, Any], trivy: str, crane: str,
             f"critical component {change['file']}:{change['path']} changes "
             f"{change['old']} -> {change['new']} requires review under the version policy")
 
-    # ADR-009: a chart bump that moves appVersion past a static pin turns that
-    # pin into a downgrade. It produces no image diff, so without this it is
-    # the change the gate waves through fastest. Only a divergence that
-    # crosses a major blocks -- see appversion_blocks.
-    for a in result.get("appversion", []):
-        if a["verdict"] == "behind" and appversion_blocks(a):
+    # A chart is free to move; what must not pass unseen is an image major inside it. A
+    # chart major whose images cannot be listed therefore waits for a person.
+    for chart in result.get("chart_majors", []):
+        if not chart["rendered"]:
             verdict["blockers"].append(
-                f"{a['release']}: chart {a['from']} -> {a['to']} moves appVersion to "
-                f"{a['appVersion']}, past the pin {a['pin']} at {a['path']} - "
-                f"the pin is now a downgrade across a major version (ADR-009)")
-        elif a["verdict"] in ("unorderable", "unresolved"):
-            verdict["blockers"].append(
-                f"{a['release']}: cannot compare pin {a['pin']} with appVersion "
-                f"{a['appVersion'] or '(unresolved)'} ({a['detail']})")
+                f"{chart['release']}: chart {chart['from']} -> {chart['to']} could not be rendered, "
+                f"so the image versions it would run are unknown")
 
     # An image that appears without a predecessor cannot be compared, and a
     # registry move or rename is a change of supply chain, not of version.
@@ -686,15 +659,10 @@ def markdown(result: Dict[str, Any], verdict: Dict[str, Any]) -> str:
         out += ["_No image reference changed at either revision._", ""]
 
     for a in result.get("appversion", []):
-        if a["verdict"] == "behind":
-            icon = "❌" if appversion_blocks(a) else "⚠️"
-            note = "" if appversion_blocks(a) else " (same major - the pin's own update closes this, not blocking)"
-        else:
-            icon = {"ahead": "✅", "equal": "✅"}.get(a["verdict"], "⚠️")
-            note = ""
+        icon = {"ahead": "✅", "equal": "✅"}.get(a["verdict"], "⚠️")
         out.append(f"{icon} **appVersion** `{a['release']}` chart `{a['from']}` → `{a['to']}` "
                    f"ships appVersion `{a['appVersion']}`; pin `{a['pin']}` at "
-                   f"`{a['path']}` is **{a['verdict']}**{note}.")
+                   f"`{a['path']}` is **{a['verdict']}**.")
     if result.get("appversion"):
         out.append("")
 
@@ -739,7 +707,7 @@ def main() -> int:
     files = changed_yaml_files(args.base, args.head)
     result: Dict[str, Any] = {"files": files, "pairs": [], "added": [], "removed": [],
                               "moves": [], "appversion": [], "render": [],
-                              "critical_changes": []}
+                              "critical_changes": [], "chart_majors": []}
 
     critical_patterns = critical_file_patterns()
     major_patterns = major_only_file_patterns()
@@ -801,6 +769,7 @@ def main() -> int:
             old_ver = ((((bd or {}).get("spec") or {}).get("chart") or {}).get("spec")
                        or {}).get("version")
 
+            rendered = False
             if not args.no_render and bd is not None:
                 imgs_b, st_b, dt_b = render_release(bd, repos_base, args.helm)
                 imgs_h, st_h, dt_h = render_release(hd, repos_head, args.helm)
@@ -808,6 +777,7 @@ def main() -> int:
                                          "base": {"status": st_b, "detail": dt_b},
                                          "head": {"status": st_h, "detail": dt_h}})
                 if st_b == "ok" and st_h == "ok":
+                    rendered = True
                     by = {split_ref(i)[0]: i for i in imgs_b}
                     hy = {split_ref(i)[0]: i for i in imgs_h}
                     for repo in sorted(set(by) & set(hy)):
@@ -833,6 +803,11 @@ def main() -> int:
                     for repo in came:
                         result["added"].append({"kind": "rendered", "file": f,
                                                 "path": f"{rel}:{repo}", "new": hy[repo]})
+
+            old_major, new_major = semver(old_ver), semver(new_ver)
+            if old_major and new_major and old_major[0] != new_major[0]:
+                result["chart_majors"].append({"file": f, "release": rel, "from": str(old_ver),
+                                               "to": str(new_ver), "rendered": rendered})
 
             # appVersion vs pin -- only when the chart version actually moved.
             if chart and new_ver and old_ver and str(old_ver) != str(new_ver) and src in repos_head:
@@ -860,14 +835,14 @@ def main() -> int:
                         "verdict": verdict, "detail": detail,
                     })
 
-    blocking = [a for a in result["appversion"]
-                if a["verdict"] in ("behind", "unorderable", "unresolved")]
+    behind = [a for a in result["appversion"]
+              if a["verdict"] in ("behind", "unorderable", "unresolved")]
     result["summary"] = {
         "changed_images": len(result["pairs"]),
         "added": len(result["added"]),
         "removed": len(result["removed"]),
         "moves": len(result["moves"]),
-        "appversion_blocking": len(blocking),
+        "appversion_behind": len(behind),
     }
 
     if args.scan:

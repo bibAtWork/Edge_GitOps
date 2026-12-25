@@ -35,18 +35,47 @@ class CriticalPatchPolicyTests(unittest.TestCase):
             self.assertFalse(any(pattern.search(path) for pattern in self.patterns))
             self.assertTrue(any(pattern.search(path) for pattern in GATE.major_only_file_patterns()))
 
-    def test_only_a_critical_chart_major_requires_review_without_the_label(self):
+    def test_a_chart_version_holds_nothing_unless_it_goes_back(self):
         file = "cluster/base/infrastructure/01-seaweedfs/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "seaweedfs"},
                   "spec": {"chart": {"spec": {"version": "4.48.0"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "seaweedfs"},
                  "spec": {"chart": {"spec": {"version": "4.51.0"}}}}
-        self.assertEqual(self.changes(file, before, after), [])
-        after["spec"]["chart"]["spec"]["version"] = "5.0.0"
-        self.assertEqual(len(self.changes(file, before, after)), 1)
+        for version in ("4.51.0", "5.0.0", "v11.0.0"):
+            after["spec"]["chart"]["spec"]["version"] = version
+            with self.subTest(version):
+                self.assertEqual(self.changes(file, before, after), [])
         # A step back is not an update at any size.
-        after["spec"]["chart"]["spec"]["version"] = "4.47.0"
-        self.assertEqual(len(self.changes(file, before, after)), 1)
+        for version in ("4.47.0", "3.0.0", "latest"):
+            after["spec"]["chart"]["spec"]["version"] = version
+            with self.subTest(version):
+                self.assertEqual(len(self.changes(file, before, after)), 1)
+
+    def test_an_unrendered_chart_major_waits_for_a_person(self):
+        chart = {"release": "grafana", "from": "10.5.15", "to": "11.0.0", "rendered": False}
+        held = GATE.evaluate({"chart_majors": [chart]}, "trivy", "crane", ["minor-update", "chart-major"])
+        self.assertFalse(held["merge"])
+        self.assertIn("could not be rendered", held["blockers"][0])
+        chart["rendered"] = True
+        passed = GATE.evaluate({"chart_majors": [chart]}, "trivy", "crane", ["minor-update", "chart-major"])
+        self.assertTrue(passed["merge"])
+
+    def test_a_chart_ahead_of_a_pinned_image_is_reported_and_holds_nothing(self):
+        rows = [{"release": "zot", "from": "0.2.2", "to": "1.0.0", "appVersion": version, "path": "tag",
+                 "pin": "v2.1.24", "verdict": verdict, "detail": ""}
+                for version, verdict in (("v3.0.0", "behind"), (None, "unresolved"), ("x", "unorderable"))]
+        verdict = GATE.evaluate({"appversion": rows}, "trivy", "crane", ["minor-update"])
+        self.assertEqual((verdict["merge"], verdict["blockers"]), (True, []))
+        report = GATE.markdown({"appversion": rows}, verdict)
+        self.assertIn("is **behind**", report)
+
+    def test_an_image_major_inside_a_chart_update_is_still_held(self):
+        pair = {"kind": "rendered", "path": "app:ghcr.io/x/app", "old": "ghcr.io/x/app:v2.9.0",
+                "new": "ghcr.io/x/app:v3.0.0"}
+        with patch.object(GATE, "scan_image", return_value=0.0):
+            verdict = GATE.evaluate({"pairs": [pair]}, "trivy", "crane", ["minor-update", "chart-major"])
+        self.assertFalse(verdict["merge"])
+        self.assertIn("major version step", verdict["blockers"][0])
 
     def test_only_a_critical_image_major_requires_review(self):
         file = "cluster/base/infrastructure/05-cilium/helmrelease.yaml"
@@ -102,15 +131,13 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         after["talosctl_version"] = "2.0.0"
         self.assertEqual(len(self.changes(file, before, after)), 1)
 
-    def test_only_an_alerting_grafana_major_requires_review(self):
+    def test_an_alerting_grafana_chart_major_needs_no_review_of_its_number(self):
         file = "cluster/base/infrastructure/04-grafana/helmrelease.yaml"
         before = {"kind": "HelmRelease", "metadata": {"name": "grafana"},
                   "spec": {"chart": {"spec": {"version": "10.2.0"}}}}
         after = {"kind": "HelmRelease", "metadata": {"name": "grafana"},
-                 "spec": {"chart": {"spec": {"version": "10.3.0"}}}}
+                 "spec": {"chart": {"spec": {"version": "11.0.0"}}}}
         self.assertEqual(self.changes(file, before, after), [])
-        after["spec"]["chart"]["spec"]["version"] = "11.0.0"
-        self.assertEqual(len(self.changes(file, before, after)), 1)
 
     def test_only_a_resource_metrics_major_requires_review(self):
         file = "cluster/base/infrastructure/29-metrics-server/helmrelease.yaml"
@@ -136,7 +163,7 @@ class CriticalPatchPolicyTests(unittest.TestCase):
         after["spec"]["values"]["controllers"]["main"]["containers"]["main"]["image"]["tag"] = "v4.0.0"
         self.assertEqual(len(self.changes(file, before, after)), 1)
         after["spec"]["chart"]["spec"]["version"] = "1.0.0"
-        self.assertEqual(len(self.changes(file, before, after)), 2)
+        self.assertEqual(len(self.changes(file, before, after)), 1)
 
     def test_immich_vectorchord_minor_allowed_but_major_requires_review(self):
         file = "cluster/base/infrastructure/16-immich/deferred/postgres-cluster.yaml"

@@ -1,5 +1,8 @@
 import copy
+import sys
+import io
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from scripts.ci import renovate_otel_probe as telemetry
@@ -65,16 +68,17 @@ class ScopeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             review.images_for_update("otel", read, "base", "head")
 
-    def test_chart_major_is_reportable_only_for_node_exporter(self):
-        old = {"spec": {"chart": {"spec": {"version": "5.2.0"}}, "values": {"enabled": True}}}
-        new = copy.deepcopy(old)
-        new["spec"]["chart"]["spec"]["version"] = "6.0.0"
-        self.assertTrue(review.chart_upgrade("node-exporter", old, new))
-        with self.assertRaises(ValueError):
-            review.chart_upgrade("external-dns", old, new)
-        new["spec"]["values"]["enabled"] = False
-        with self.assertRaises(ValueError):
-            review.chart_upgrade("node-exporter", old, new)
+    def chart(self, version="5.2.0", enabled=True):
+        return {"spec": {"chart": {"spec": {"version": version}}, "values": {"enabled": enabled}}}
+
+    def test_a_chart_update_of_any_size_is_a_version_only_update(self):
+        for version in ("5.2.1", "5.3.0", "6.0.0", "11.0.0"):
+            with self.subTest(version):
+                self.assertTrue(review.chart_upgrade(self.chart(), self.chart(version)))
+        self.assertFalse(review.chart_upgrade(self.chart(), self.chart("6.0.0", enabled=False)))
+        for version in ("5.2.0", "4.9.9"):
+            with self.subTest(version), self.assertRaisesRegex(ValueError, "forward"):
+                review.chart_upgrade(self.chart(), self.chart(version))
 
     def test_external_dns_requires_api_dry_run_for_schema_changes_only(self):
         key = ("CustomResourceDefinition", "dnsrecords.externaldns.k8s.io")
@@ -83,10 +87,59 @@ class ScopeTest(unittest.TestCase):
         deploy = ("Deployment", "external-dns")
         old = {key: resource, deploy: {"spec": {"unchanged": True}}}
         self.assertEqual(review.compare_charts("external-dns", old, old | {key: replacement}), [replacement])
-        with self.assertRaises(ValueError):
-            review.compare_charts("external-dns", old, old | {deploy: replacement})
-        with self.assertRaises(ValueError):
-            review.compare_charts("node-exporter", old, old | {key: replacement})
+        self.assertIsNone(review.compare_charts("external-dns", old, old | {deploy: replacement}))
+        self.assertIsNone(review.compare_charts("node-exporter", old, old | {key: replacement}))
+        self.assertIsNone(review.compare_charts("external-dns", old, {key: resource}))
+
+    def test_only_an_equivalent_chart_update_is_attested(self):
+        renders = {"5.2.0": {("Service", "zot"): {"port": 1}}, "6.0.0": {("Service", "zot"): {"port": 1}},
+                   "7.0.0": {("Service", "zot"): {"port": 2}}}
+        render = lambda release, *_: renders[review.chart_version(release)]
+
+        def attest(proposed):
+            with patch.object(review, "render_chart", render):
+                return review.chart_equivalence("zot", self.chart(), proposed, "https://charts.invalid",
+                                                "v1.37.0", None)
+
+        self.assertEqual(attest(self.chart("6.0.0")), [])
+        self.assertIsNone(attest(self.chart("7.0.0")))
+        self.assertIsNone(attest(self.chart("6.0.0", enabled=False)))
+
+    def run_main(self, proposed, render_port, *extra):
+        releases = {"a" * 40: self.chart(), "b" * 40: proposed}
+
+        def git(*command):
+            if "--name-only" in command:
+                return review.CHARTS["zot"][0]
+            return "KUBERNETES_VERSION=v1.37.2\n"
+
+        render = lambda release, *_: {("Service", "zot"): {
+            "port": 1 if review.chart_version(release) == "5.2.0" else render_port}}
+        argv = ["review", "--base", "a" * 40, "--head", "b" * 40, *extra]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", argv), patch.object(review, "run", git), \
+                patch.object(review, "read_at", lambda revision, _: [releases[revision]]), \
+                patch.object(review, "render_chart", render), redirect_stdout(out), redirect_stderr(err):
+            code = review.main()
+        return code, out.getvalue().strip(), err.getvalue()
+
+    def test_a_chart_update_that_changes_the_render_is_not_held(self):
+        for proposed, port in ((self.chart("5.3.0"), 2), (self.chart("6.0.0"), 2),
+                               (self.chart("5.3.0", enabled=False), 1)):
+            for extra in (("--identify",), ()):
+                with self.subTest(chart=review.chart_version(proposed), extra=extra):
+                    code, out, err = self.run_main(proposed, port, *extra)
+                    self.assertEqual((code, out), (2, ""))
+                    self.assertIn("Nothing to attest", err)
+
+    def test_an_equivalent_chart_major_is_attested_and_a_downgrade_is_held(self):
+        self.assertEqual(self.run_main(self.chart("6.0.0"), 1, "--identify")[:2], (0, "zot"))
+        code, out, _ = self.run_main(self.chart("6.0.0"), 1)
+        self.assertEqual(code, 0)
+        self.assertIn("Preflight passed: zot 6.0.0", out)
+        code, out, _ = self.run_main(self.chart("5.1.0"), 1)
+        self.assertEqual(code, 1)
+        self.assertIn("Review held", out)
 
     def release(self, tag="v2.1.23", chart="0.2.2"):
         return {"spec": {"chart": {"spec": {"chart": "zot", "version": chart}},
@@ -105,26 +158,16 @@ class ScopeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "more than the image tag"):
             review.image_update(self.release(), more)
 
-    def test_an_image_may_not_pass_the_major_the_chart_is_written_for(self):
-        review.within_chart_major("v2.1.24", "v2.1.24")
-        review.within_chart_major("v2.9.0", "2.1.0")
-        for tag, app in (("v3.0.0", "v2.1.24"), ("v2.1.24", "1.13.1"), ("v2.1.24", None), ("v2.1.24", "latest")):
-            with self.subTest(tag=tag, app=app), self.assertRaises(ValueError):
-                review.within_chart_major(tag, app)
-
-    def test_the_image_review_bounds_by_the_pinned_chart_and_compares_its_renders(self):
+    def test_the_image_review_judges_the_image_and_its_renders_not_the_chart_version(self):
         render = lambda release, *_: self.rendered(release["spec"]["values"]["image"]["tag"])
-        arguments = (self.release(), self.release("v2.1.24"), "https://charts.invalid", "v1.37.0", None)
-        with patch.object(review, "render_chart", render):
-            with patch.object(review, "chart_entry", return_value={"appVersion": "v2.1.18"}) as entry:
+        for chart in ("0.2.2", "7.0.0"):
+            arguments = (self.release(chart=chart), self.release("v2.1.24", chart=chart),
+                         "https://charts.invalid", "v1.37.0", None)
+            with self.subTest(chart), patch.object(review, "render_chart", render):
                 self.assertEqual(review.review_image_update(*arguments), "image v2.1.23 -> v2.1.24")
-            entry.assert_called_once_with("https://charts.invalid", "zot", "0.2.2")
-            with patch.object(review, "chart_entry", return_value={"appVersion": "1.4.0"}), \
-                    self.assertRaisesRegex(ValueError, "newer major than the chart"):
-                review.review_image_update(*arguments)
-        with patch.object(review, "chart_entry", return_value={"appVersion": "v2.1.18"}), \
-                patch.object(review, "render_chart", lambda release, *_: self.rendered(
-                    release["spec"]["values"]["image"]["tag"], args=[release["spec"]["values"]["image"]["tag"]])), \
+        arguments = (self.release(), self.release("v2.1.24"), "https://charts.invalid", "v1.37.0", None)
+        with patch.object(review, "render_chart", lambda release, *_: self.rendered(
+                release["spec"]["values"]["image"]["tag"], args=[release["spec"]["values"]["image"]["tag"]])), \
                 self.assertRaisesRegex(ValueError, "more than the image"):
             review.review_image_update(*arguments)
 

@@ -339,9 +339,25 @@
       "separateMinorPatch": true
     },
     {
-      "description": "Label major updates — CI workflow uses this to skip Trivy auto-merge",
+      "description": "Label major updates of images and tools: the merge policy leaves them to a person. A Helm chart's own major is not one (next two rules). gateway-helm and immich are charts published as OCI artifacts, which Renovate reads through the docker datasource, so they are excluded by name.",
       "matchUpdateTypes": ["major"],
+      "matchDatasources": ["!helm"],
+      "matchPackageNames": ["!/(^|/)gateway-helm$/", "!/(^|/)immich-charts/immich$/"],
       "addLabels": ["major-update"],
+      "automerge": false
+    },
+    {
+      "description": "A chart's major numbers the chart, not the application it installs, so it merges like any other chart update. An image major inside it is what the image gate holds. minor-update is the label that sends an update to the gate and the maintainer.",
+      "matchUpdateTypes": ["major"],
+      "matchDatasources": ["helm"],
+      "addLabels": ["minor-update", "chart-major"],
+      "automerge": false
+    },
+    {
+      "description": "The same for the two charts published as OCI artifacts.",
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["/(^|/)gateway-helm$/", "/(^|/)immich-charts/immich$/"],
+      "addLabels": ["minor-update", "chart-major"],
       "automerge": false
     },
     {

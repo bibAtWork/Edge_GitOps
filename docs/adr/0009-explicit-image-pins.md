@@ -106,11 +106,10 @@ have been compared and match.
 permanently. While the pin is ahead of the chart it is a patch; the moment the chart's
 `appVersion` passes it, the same line becomes a downgrade that nothing announces.
 
-The PR image gate compares the proposed chart's `appVersion` with its explicit image pin.
-It blocks a cross-major gap or an unorderable comparison; same-major lag can merge because
-Renovate tracks the image pin separately. The deployed-cluster health check uses the same
-major-version boundary: same-major lag is a warning, cross-major lag is critical. These
-checks report compatibility risk, not proof that a one-patch lag is incompatible.
+The PR image gate compares the proposed chart's `appVersion` with its explicit image pin and
+reports the result on the PR. The deployed-cluster health check reports the same: same-major lag
+is a warning, cross-major lag is critical. These checks report compatibility risk, not proof that
+a lag is incompatible.
 
 Detection compares the pinned tag against the `appVersion` the deployed release reports. Both
 values are already present in the cluster, so the check needs no registry call, no API token and
@@ -118,19 +117,13 @@ no chart download. Tags that cannot be ordered are reported as unorderable rathe
 at. The check is required, not optional: without it this decision trades one silent staleness for
 another.
 
-**Only a divergence that crosses a major blocks the chart bump; a same-major lag does not.** The
-first implementation of this check blocked every divergence outright, on any chart update, which
-defeated the point of decoupling the two versions: a routine chart bump (a template fix, an RBAC
-change) sat unmerged waiting on a human, for a gap the pin was going to close on its own. The pin
-is not a one-time snapshot — it is an ordinary Renovate-tracked dependency in its own right, and a
-same-major gap already produces its own update proposal on its own schedule, through the normal
-minor/patch path. Blocking the chart on that gap holds back a change that is already safe in order
-to enforce a coupling this decision exists to remove. A gap that crosses a major is different in
-kind, not degree: it is the same case as any other major version step, already never auto-merged,
-arriving by a different path — the chart moved to a new major application and the pin has not. That
-one still needs a person. The result is the invariant this decision actually wants: the pin and the
-appVersion stay within one major of each other automatically, and only a major step is a deliberate,
-reviewed decision.
+**A divergence does not block the chart bump, and neither does the chart's own version.** A chart
+version numbers the chart. What may not change unattended is the major of an image the cluster
+runs, so the gate judges exactly that: the images pinned here and the images both chart versions
+render. A chart, of any size of step, merges like other updates when none of them crosses a major;
+a chart major that cannot be rendered waits for a person. The accepted risk is a chart written
+for a newer application than the pin: it renders and merges, and if the pair does not work, the
+cluster's health check after the merge is what finds it.
 
 **An image that its publisher rebuilds between releases is maintained at the rebuild.** Longhorn
 republishes its six CSI sidecars as dated rebuilds of the same upstream release

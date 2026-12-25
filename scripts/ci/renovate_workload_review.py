@@ -4,6 +4,7 @@
 import argparse
 import re
 import subprocess
+import sys
 import tempfile
 from copy import deepcopy
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import yaml
 
 from scripts.ci.renovate_chart_review import run, without_version_labels
-from scripts.ci.helm_artifacts import chart_entry, fetch_chart
+from scripts.ci.helm_artifacts import fetch_chart
 from scripts.ci.renovate_workflows import workload_profile
 
 
@@ -134,15 +135,14 @@ def chart_version(release):
     return release["spec"]["chart"]["spec"]["version"]
 
 
-def chart_upgrade(profile, previous, proposed):
+def chart_upgrade(previous, proposed):
+    """True when a forward chart update, of any size, changes nothing but the chart version."""
     before, after = map(version, (chart_version(previous), chart_version(proposed)))
-    if after <= before or (profile != "node-exporter" and before[0] != after[0]):
-        raise ValueError("Expected a supported forward chart update")
+    if after <= before:
+        raise ValueError("Expected a forward chart update")
     modified = deepcopy(previous)
     modified["spec"]["chart"]["spec"]["version"] = chart_version(proposed)
-    if modified != proposed:
-        raise ValueError("The PR changes more than the chart version")
-    return before[0] != after[0]
+    return modified == proposed
 
 
 def image_update(previous, proposed):
@@ -158,15 +158,6 @@ def image_update(previous, proposed):
     if modified != proposed:
         raise ValueError("The PR changes more than the image tag")
     return before, after
-
-
-def within_chart_major(tag, app_version):
-    """A chart is written for the major of its application version; an image must not pass it."""
-    shipped = re.match(r"v?(\d+)\.", str(app_version or ""))
-    if not shipped:
-        raise ValueError(f"The chart names no application version to bound image {tag} by")
-    if int(re.match(r"v?(\d+)", tag)[1]) > int(shipped[1]):
-        raise ValueError(f"Image {tag} is a newer major than the chart's application version {app_version}")
 
 
 def retagged(node, repository, before, after):
@@ -193,8 +184,6 @@ def compare_image_renders(previous, proposed, repository, before, after):
 
 def review_image_update(previous, proposed, repository, kube_version, temp):
     before, after = image_update(previous, proposed)
-    chart = previous["spec"]["chart"]["spec"]
-    within_chart_major(after, chart_entry(repository, chart["chart"], chart["version"]).get("appVersion"))
     old, new = (render_chart(doc, repository, kube_version, temp) for doc in (previous, proposed))
     compare_image_renders(old, new, previous["spec"]["values"]["image"]["repository"], before, after)
     return f"image {before} -> {after}"
@@ -226,8 +215,9 @@ def render_chart(release, repository, kube_version, temp):
 
 
 def compare_charts(profile, previous, proposed):
+    """The changed CRDs of an equivalent render, or None when the chart changes anything else."""
     if previous.keys() != proposed.keys():
-        raise ValueError("The set of rendered resources changed")
+        return None
     crds = []
     for key, resource in proposed.items():
         if previous[key] == resource:
@@ -238,8 +228,20 @@ def compare_charts(profile, previous, proposed):
         }:
             crds.append(resource)
         else:
-            raise ValueError(f"Rendered {key[0]}/{key[1]} changed")
+            return None
     return crds
+
+
+def chart_equivalence(profile, previous, proposed, repository, kube_version, temp):
+    """What a chart update can be attested as equivalent by, or None when there is nothing to attest.
+
+    This is evidence for the merge, not a limit on it: an update that changes what the chart
+    renders is judged like any other chart, by the image gate and the cluster's health.
+    """
+    if not chart_upgrade(previous, proposed):
+        return None
+    old, new = (render_chart(doc, repository, kube_version, temp) for doc in (previous, proposed))
+    return compare_charts(profile, old, new)
 
 
 def read_at(revision, file):
@@ -259,23 +261,27 @@ def main():
     profile = workload_profile(files)
     if profile is None or nothing_to_test(profile, read_at, args.base, args.head):
         return 2
-    if args.identify:
-        print(profile)
-        return 0
     try:
         with tempfile.TemporaryDirectory() as directory:
             temp = Path(directory)
+            chart_change = False
             if profile in CHARTS:
                 file, repository = CHARTS[profile]
                 previous, proposed = (read_at(ref, file)[0] for ref in (args.base, args.head))
                 versions = run("git", "show", f"{args.base}:{INFRA}/15-system-upgrade-controller/config/versions.env")
                 kube = re.search(r"^KUBERNETES_VERSION=(v\d+\.\d+\.\d+)$", versions, re.M)[1]
-                if chart_version(previous) == chart_version(proposed):
-                    subject = review_image_update(previous, proposed, repository, kube, temp)
-                else:
-                    major = chart_upgrade(profile, previous, proposed)
-                    old, new = (render_chart(doc, repository, kube, temp) for doc in (previous, proposed))
-                    crds = compare_charts(profile, old, new)
+                chart_change = chart_version(previous) != chart_version(proposed)
+                if chart_change:
+                    crds = chart_equivalence(profile, previous, proposed, repository, kube, temp)
+                    if crds is None:
+                        print(f"Nothing to attest for {profile}: the update changes more than version metadata",
+                              file=sys.stderr)
+                        return 2
+            if args.identify:
+                print(profile)
+                return 0
+            if profile in CHARTS:
+                if chart_change:
                     if crds:
                         if args.kube_context != "kind-renovate-review":
                             raise ValueError("ExternalDNS CRD changes require the isolated CI API server")
@@ -284,8 +290,8 @@ def main():
                         run("kubectl", "--context", args.kube_context, "apply", "--server-side",
                             "--dry-run=server", "-f", str(manifests))
                     subject = chart_version(proposed)
-                    if major:
-                        print("Rendered equivalence verified. Major update still requires human approval.")
+                else:
+                    subject = review_image_update(previous, proposed, repository, kube, temp)
             else:
                 from scripts.ci.renovate_smoke import verify
 
