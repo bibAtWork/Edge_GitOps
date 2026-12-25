@@ -94,12 +94,15 @@ spec:
         registry: reg.kyverno.io
         repository: kyverno/cleanup-controller
         tag: v1.20.0
+      # A DeletingPolicy loads up to 500 matched objects at once. The SBOM
+      # reports of policies/sbom-report-retention.yaml peaked above 850Mi; a run
+      # that does not finish is repeated at every start, so the pod crash-loops.
       resources:
         requests:
           cpu: 50m
           memory: 128Mi
         limits:
-          memory: 256Mi
+          memory: 1536Mi
 
     reportsController:
       # Background scans already persist findings in PolicyReports. Re-emitting
