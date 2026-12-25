@@ -615,7 +615,8 @@
     {
       "description": "Move the envoy-gateway chart and its pinned images together. See the victoria-metrics rule above for the reasoning; ADR-009 requires this for every chart.",
       "matchFileNames": [
-        "cluster/base/infrastructure/28-envoy-gateway/operator/helmrelease.yaml"
+        "cluster/base/infrastructure/28-envoy-gateway/operator/helmrelease.yaml",
+        "cluster/base/infrastructure/28-envoy-gateway/operator/crds.yaml"
       ],
       "groupName": "envoy-gateway"
     },
