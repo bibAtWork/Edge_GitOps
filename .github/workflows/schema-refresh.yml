@@ -1,0 +1,46 @@
+name: Schema refresh
+
+# The kubeconform schemas under schemas/ describe the pinned Kubernetes minor and
+# chart versions, so they are rebuilt when a push to ops/talos_linux can have moved
+# one of them. The result is proposed as a pull request; nothing changes without one.
+on:
+  push:
+    branches: [ops/talos_linux]
+    paths:
+      - "cluster/base/**"
+      - "cluster/overlays/*/flux-system/gotk-components.yaml"
+      - "schemas/**"
+      - "scripts/ci/kube_schemas.py"
+      - "scripts/ci/schema_refresh_pr.py"
+      - ".github/workflows/schema-refresh.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schema-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # A pull request opened with the ambient GITHUB_TOKEN receives no checks,
+      # see trivy-auto-patch.yml.
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.AUTOPATCH_TOKEN }}
+      - name: Install Helm and PyYAML for chart rendering
+        run: |
+          curl -fsSL https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz | tar -xz -C /tmp linux-amd64/helm
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          pip install --quiet pyyaml==6.0.5
+      - name: Rebuild the schemas for the pinned versions
+        run: |
+          set -o pipefail
+          python3 -m scripts.ci.kube_schemas sync --refresh | tee "$RUNNER_TEMP/schema-refresh.txt"
+      - name: Propose the result
+        env:
+          GH_TOKEN: ${{ secrets.AUTOPATCH_TOKEN }}
+        run: python3 scripts/ci/schema_refresh_pr.py "$RUNNER_TEMP/schema-refresh.txt"
