@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 
 from scripts.ci.renovate_chart_review import run, without_version_labels
-from scripts.ci.helm_artifacts import fetch_chart
+from scripts.ci.helm_artifacts import chart_entry, fetch_chart
 from scripts.ci.renovate_workflows import workload_profile
 
 
@@ -77,23 +77,59 @@ def pod(kind, documents):
     return spec["template"]["spec"]
 
 
+def forward_same_major(before, after):
+    """True when one image reference moves to a newer release of the same image and major."""
+    pattern = (r"(?P<repository>[^@]+?):v?(?P<version>\d+(?:\.\d+)*)"
+               r"(?P<variant>-[A-Za-z][\w.-]*)?(?P<digest>@sha256:[a-f0-9]{64})?")
+    old, new = (re.fullmatch(pattern, ref) for ref in (before, after))
+    if before == after or not old or not new:
+        return False
+    if any(old[part] != new[part] for part in ("repository", "variant")) or bool(old["digest"]) != bool(new["digest"]):
+        return False
+    first, second = (tuple(map(int, match["version"].split("."))) for match in (old, new))
+    return first[0] == second[0] and second >= first
+
+
 def images_for_update(profile, read, base, head):
-    candidates = set()
+    """The candidate image to test, or None when the PR only moves another image in those files.
+
+    A profile's test covers its own image. Another image beside it (an init container) may move
+    forward within its major like any image without a profile: the image gate judges it, and the
+    cluster's health after the merge.
+    """
+    references, others = [], False
     for kind, file, names, repository in IMAGES[profile]:
         previous, proposed = ([doc for doc in read(ref, file) if doc] for ref in (base, head))
         modified = deepcopy(previous)
         old, new = pod(kind, modified), pod(kind, proposed)
         old_refs, new_refs = ({c["name"]: c for c in spec.get("initContainers", []) + spec["containers"]}
                               for spec in (old, new))
+        for name, container in old_refs.items():
+            if (name not in names and name in new_refs
+                    and forward_same_major(container["image"], new_refs[name]["image"])):
+                container["image"] = new_refs[name]["image"]
+                others = True
         for name in names:
-            candidate = selected_image(profile, (old_refs[name]["image"], new_refs[name]["image"]), repository)
-            candidates.add(candidate)
-            old_refs[name]["image"] = candidate
+            references.append(((old_refs[name]["image"], new_refs[name]["image"]), repository))
+            old_refs[name]["image"] = new_refs[name]["image"]
         if modified != proposed:
             raise ValueError(f"Unexpected extra changes in {file}")
+    if others and all(before == after for (before, after), _ in references):
+        return None
+    candidates = {selected_image(profile, refs, repository) for refs, repository in references}
     if len(candidates) != 1:
         raise ValueError("All workload containers must use the same candidate")
     return candidates.pop()
+
+
+def nothing_to_test(profile, read, base, head):
+    """True for a PR in a profile's files that leaves the profile's own image alone."""
+    if profile not in IMAGES:
+        return False
+    try:
+        return images_for_update(profile, read, base, head) is None
+    except (ValueError, KeyError, TypeError):
+        return False  # The preflight runs and says why.
 
 
 def chart_version(release):
@@ -109,6 +145,61 @@ def chart_upgrade(profile, previous, proposed):
     if modified != proposed:
         raise ValueError("The PR changes more than the chart version")
     return before[0] != after[0]
+
+
+def image_update(previous, proposed):
+    """The (old, new) tag of a PR that changes nothing but the image tag in the chart's values."""
+    before, after = (release["spec"]["values"]["image"]["tag"] for release in (previous, proposed))
+    old, new = (re.fullmatch(r"(v?)(\d+\.\d+\.\d+)", str(tag)) for tag in (before, after))
+    if not old or not new or old[1] != new[1]:
+        raise ValueError("Expected a stable image tag in the same format")
+    if version(new[2])[0] != version(old[2])[0] or version(new[2]) <= version(old[2]):
+        raise ValueError("Expected a forward same-major image update")
+    modified = deepcopy(previous)
+    modified["spec"]["values"]["image"]["tag"] = after
+    if modified != proposed:
+        raise ValueError("The PR changes more than the image tag")
+    return before, after
+
+
+def within_chart_major(tag, app_version):
+    """A chart is written for the major of its application version; an image must not pass it."""
+    shipped = re.match(r"v?(\d+)\.", str(app_version or ""))
+    if not shipped:
+        raise ValueError(f"The chart names no application version to bound image {tag} by")
+    if int(re.match(r"v?(\d+)", tag)[1]) > int(shipped[1]):
+        raise ValueError(f"Image {tag} is a newer major than the chart's application version {app_version}")
+
+
+def retagged(node, repository, before, after):
+    """Rendered objects as they should look when only that image moved."""
+    if isinstance(node, dict):
+        return {key: retagged(value, repository, before, after) for key, value in node.items()}
+    if isinstance(node, list):
+        return [retagged(value, repository, before, after) for value in node]
+    reference = f"{repository}:{before}"
+    if isinstance(node, str) and (node == reference or node.endswith("/" + reference)):
+        return node[:-len(before)] + after
+    return node
+
+
+def compare_image_renders(previous, proposed, repository, before, after):
+    expected = retagged(previous, repository, before, after)
+    if expected == previous:
+        raise ValueError("The chart does not render the image the PR changes")
+    if expected != proposed:
+        different = sorted(f"{kind}/{name}" for kind, name in expected.keys() | proposed.keys()
+                           if expected.get((kind, name)) != proposed.get((kind, name)))
+        raise ValueError(f"The image update changes more than the image: {', '.join(different)}")
+
+
+def review_image_update(previous, proposed, repository, kube_version, temp):
+    before, after = image_update(previous, proposed)
+    chart = previous["spec"]["chart"]["spec"]
+    within_chart_major(after, chart_entry(repository, chart["chart"], chart["version"]).get("appVersion"))
+    old, new = (render_chart(doc, repository, kube_version, temp) for doc in (previous, proposed))
+    compare_image_renders(old, new, previous["spec"]["values"]["image"]["repository"], before, after)
+    return f"image {before} -> {after}"
 
 
 def render_chart(release, repository, kube_version, temp):
@@ -168,7 +259,7 @@ def main():
         parser.error("Expected exact Git revisions")
     files = set(run("git", "diff", "--name-only", args.base, args.head).splitlines())
     profile = workload_profile(files)
-    if profile is None:
+    if profile is None or nothing_to_test(profile, read_at, args.base, args.head):
         return 2
     if args.identify:
         print(profile)
@@ -179,21 +270,24 @@ def main():
             if profile in CHARTS:
                 file, repository = CHARTS[profile]
                 previous, proposed = (read_at(ref, file)[0] for ref in (args.base, args.head))
-                major = chart_upgrade(profile, previous, proposed)
                 versions = run("git", "show", f"{args.base}:{INFRA}/15-system-upgrade-controller/config/versions.env")
                 kube = re.search(r"^KUBERNETES_VERSION=(v\d+\.\d+\.\d+)$", versions, re.M)[1]
-                old, new = (render_chart(doc, repository, kube, temp) for doc in (previous, proposed))
-                crds = compare_charts(profile, old, new)
-                if crds:
-                    if args.kube_context != "kind-renovate-review":
-                        raise ValueError("ExternalDNS CRD changes require the isolated CI API server")
-                    manifests = temp / "candidate-crds.yaml"
-                    manifests.write_text(yaml.safe_dump_all(crds), encoding="utf-8")
-                    run("kubectl", "--context", args.kube_context, "apply", "--server-side",
-                        "--dry-run=server", "-f", str(manifests))
-                subject = chart_version(proposed)
-                if major:
-                    print("Rendered equivalence verified. Major update still requires human approval.")
+                if chart_version(previous) == chart_version(proposed):
+                    subject = review_image_update(previous, proposed, repository, kube, temp)
+                else:
+                    major = chart_upgrade(profile, previous, proposed)
+                    old, new = (render_chart(doc, repository, kube, temp) for doc in (previous, proposed))
+                    crds = compare_charts(profile, old, new)
+                    if crds:
+                        if args.kube_context != "kind-renovate-review":
+                            raise ValueError("ExternalDNS CRD changes require the isolated CI API server")
+                        manifests = temp / "candidate-crds.yaml"
+                        manifests.write_text(yaml.safe_dump_all(crds), encoding="utf-8")
+                        run("kubectl", "--context", args.kube_context, "apply", "--server-side",
+                            "--dry-run=server", "-f", str(manifests))
+                    subject = chart_version(proposed)
+                    if major:
+                        print("Rendered equivalence verified. Major update still requires human approval.")
             else:
                 from scripts.ci.renovate_smoke import verify
 
