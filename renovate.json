@@ -42,6 +42,18 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "The Kyverno CLI the policy regression tests download: the release tag and the archive's SHA256, one pair per platform. Grouped with the controller images below, because the tests require the CLI of the deployed release.",
+      "managerFilePatterns": [
+        "/^scripts/ci/kyverno-cli-checksums\\.json$/"
+      ],
+      "matchStrings": [
+        "\"version\":\\s*\"(?<currentValue>v[\\d.]+)\",\\s*\"sha256\":\\s*\"(?<currentDigest>[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "kyverno/kyverno"
+    },
+    {
+      "customType": "regex",
       "description": "The system-upgrade-controller's kubectl Job image lives in a post-rendered ConfigMap string, not an image field the Kubernetes manager reads. Track it with the same dependency name as the working kuberlr gates so Renovate updates them together.",
       "managerFilePatterns": [
         "/^cluster/base/infrastructure/15-system-upgrade-controller/operator/helmrelease\\.yaml$/"
@@ -339,9 +351,25 @@
       "separateMinorPatch": true
     },
     {
-      "description": "Label major updates — CI workflow uses this to skip Trivy auto-merge",
+      "description": "Label major updates of images and tools: the merge policy leaves them to a person. A Helm chart's own major is not one (next two rules). gateway-helm and immich are charts published as OCI artifacts, which Renovate reads through the docker datasource, so they are excluded by name.",
       "matchUpdateTypes": ["major"],
+      "matchDatasources": ["!helm"],
+      "matchPackageNames": ["!/(^|/)gateway-helm$/", "!/(^|/)immich-charts/immich$/"],
       "addLabels": ["major-update"],
+      "automerge": false
+    },
+    {
+      "description": "A chart's major numbers the chart, not the application it installs, so it merges like any other chart update. An image major inside it is what the image gate holds. minor-update is the label that sends an update to the gate and the maintainer.",
+      "matchUpdateTypes": ["major"],
+      "matchDatasources": ["helm"],
+      "addLabels": ["minor-update", "chart-major"],
+      "automerge": false
+    },
+    {
+      "description": "The same for the two charts published as OCI artifacts.",
+      "matchUpdateTypes": ["major"],
+      "matchPackageNames": ["/(^|/)gateway-helm$/", "/(^|/)immich-charts/immich$/"],
+      "addLabels": ["minor-update", "chart-major"],
       "automerge": false
     },
     {
@@ -474,6 +502,7 @@
       "description": "Kyverno ships five images from one release -- four controllers plus the admission init container -- and the chart that wires them. ADR-009 requires they move as one change: a deployment running mismatched Kyverno components is a worse failure than one that is a version behind.",
       "matchPackageNames": [
         "kyverno",
+        "kyverno/kyverno",
         "/^reg[.]kyverno[.]io/kyverno//"
       ],
       "groupName": "kyverno"
@@ -495,7 +524,7 @@
       "groupName": "seaweedfs"
     },
     {
-      "description": "Longhorn's ten images move as one group. The four longhorn-* images are one release, and the six CSI sidecars are republished by longhornio and version-matched to it. Only patch updates may auto-merge after the image gate and required checks pass.",
+      "description": "Longhorn's ten images move as one group. The four longhorn-* images are one release, and the six CSI sidecars are republished by longhornio. Everything below an image major may auto-merge after the image gate and required checks pass.",
       "matchPackageNames": [
         "longhorn",
         "/^(docker[.]io/)?longhornio//"
@@ -510,13 +539,12 @@
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<build>\\d+))?$"
     },
     {
-      "description": "A sidecar on another minor or major than the chart's was not matched to this Longhorn by longhornio. Only rebuilds and patch releases are proposed; a new minor arrives with the chart that ships it, where the cohort check compares it with the chart's own defaults.",
+      "description": "A new major of a sidecar arrives only with the chart that ships it. Rebuilds, patch and minor releases are proposed and merge like other image updates.",
       "matchPackageNames": [
         "/^(docker[.]io/)?longhornio/(csi-|livenessprobe)/"
       ],
       "matchUpdateTypes": [
-        "major",
-        "minor"
+        "major"
       ],
       "enabled": false
     },
