@@ -37,15 +37,10 @@ spec:
         image:
           repository: docker.io/envoyproxy/gateway
           tag: v1.10.1
-    # The chart's bundled crds subchart installs its own copy of the upstream
-    # Gateway API CRDs alongside Envoy Gateway's own (EnvoyProxy, SecurityPolicy,
-    # etc.), all under this one flag. Gateway API CRDs are managed separately by
-    # 00-gateway-api — leaving this enabled makes helm-controller and
-    # kustomize-controller fight over field ownership on every reconcile
-    # (discovered 2026-08-14 while upgrading to the experimental channel: SSA
-    # apply failed with 3-way conflicts against "helm-controller"). Envoy
-    # Gateway's own CRDs, already installed from this HelmRelease's first
-    # install, are unaffected — Flux/Helm never deletes CRDs a chart stops
-    # rendering.
+    # The chart's bundled crds subchart installs the upstream Gateway API CRDs along
+    # with Envoy Gateway's own, all under this one flag. Gateway API CRDs belong to
+    # 00-gateway-api -- enabling this makes helm-controller and kustomize-controller
+    # fight over field ownership (seen 2026-08-14). Envoy Gateway's own CRDs are
+    # applied by crds.yaml from the tag of this chart version.
     crds:
       enabled: false

@@ -421,10 +421,25 @@ def check_private_app_secrets(profile, docs):
             f"{profile}: {kind} {namespace}/{workload['metadata']['name']} lacks ghcr-pull"
 
 
+def check_envoy_crd_source(docs):
+    """The release installs no CRDs, so Envoy's come from the tag of the same chart version."""
+    release = get(docs, "HelmRelease", "envoy-gateway")
+    version = release["spec"]["chart"]["spec"]["version"]
+    source = get(docs, "GitRepository", "envoy-gateway")
+    assert source["spec"]["ref"] == {"tag": f"v{version}"}, \
+        f"Envoy Gateway CRDs come from {source['spec']['ref']}, the chart is {version}"
+    crds = get(docs, "Kustomization", "envoy-gateway-crds")["spec"]
+    assert crds["sourceRef"] == {"kind": "GitRepository", "name": "envoy-gateway"}
+    assert crds["path"].removeprefix("./") in source["spec"]["sparseCheckout"], \
+        f"The CRD path {crds['path']} is not checked out"
+    assert crds["prune"] is False, "Pruning a CRD deletes every object of its kind"
+
+
 def check_profile(profile):
     root = render(f"cluster/overlays/{profile}")
     config = render(f"cluster/overlays/{profile}-config")
     docs = root + config
+    check_envoy_crd_source(docs)
     identities = [(d["apiVersion"].split("/")[0], d["kind"],
                    d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs]
     assert len(identities) == len(set(identities)), "Duplicate ownership across Flux inventories"

@@ -41,7 +41,7 @@ KUBERNETES = "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/mas
 CATALOG = "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main"
 # Cilium's operator registers its CRDs at run time, so no chart carries them.
 CILIUM = "https://raw.githubusercontent.com/cilium/cilium/v{}/pkg/k8s/apis/cilium.io/client/crds/{}/{}.yaml"
-# The release switches its CRDs off in the cluster; the schemas describe the pinned release.
+# Switched off in the release, applied by 28-envoy-gateway/operator/crds.yaml from the same tag.
 CRD_VALUES = {"envoy-gateway": {"crds": {"enabled": True}}}
 
 _spec = importlib.util.spec_from_file_location("crd_generator", ROOT / "scripts" / "generate-crd-schemas.py")

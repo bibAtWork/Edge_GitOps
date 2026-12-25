@@ -51,6 +51,25 @@ class RenovateCoverage(unittest.TestCase):
                 self.assertEqual((match.group("major"), match.group("patch"), match.group("compatibility")),
                                  (major, patch, "alpine"))
 
+    def test_a_git_repository_tag_is_a_pin_named_by_its_url(self):
+        source = ("apiVersion: source.toolkit.fluxcd.io/v1\nkind: GitRepository\nspec:\n"
+                  "  url: https://github.com/envoyproxy/gateway{suffix}\n  ref:\n    tag: v1.10.1\n")
+        dep = {"manager": "flux", "datasource": "github-tags", "depName": "envoy-gateway",
+               "packageName": "envoyproxy/gateway", "currentValue": "v1.10.1"}
+        for suffix in ("", ".git"):
+            files = {"cluster/base/crds.yaml": source.format(suffix=suffix)}
+            pin, = coverage.inventory(files)
+            self.assertEqual((pin.name, pin.datasource, pin.value), ("envoyproxy/gateway", "github-tags", "v1.10.1"))
+            self.assertEqual(coverage.coverage_errors([pin], {pin.file: [dep]}, files, {}, []), [])
+        other = {**dep, "packageName": "envoyproxy/other"}
+        self.assertEqual(len(coverage.coverage_errors([pin], {pin.file: [other]}, files, {}, [])), 1)
+
+    def test_a_tag_of_another_git_host_stays_unnamed_and_therefore_reported(self):
+        files = {"cluster/base/crds.yaml": "kind: GitRepository\nspec:\n  url: https://git.example.test/a/b\n"
+                                           "  ref:\n    tag: v1.0.0\n"}
+        pin, = coverage.inventory(files)
+        self.assertEqual((pin.name, pin.datasource), ("", ""))
+
     def setUp(self):
         self.file = "cluster/base/test.yaml"
         self.text = "apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - image: nginx:1.2.3\n"
