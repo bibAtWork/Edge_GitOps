@@ -22,6 +22,7 @@ import yaml
 from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 ROOT = Path(__file__).resolve().parents[2]
+GITHUB_REPOSITORY = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?/?")
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,11 @@ def yaml_pins(file, text):
                 field = path + "." + key.value if path else key.value
                 value = scalar(child)
                 if key.value in ("metadata", "sops", "openAPIV3Schema"):
+                    continue
+                repository = GITHUB_REPOSITORY.fullmatch(scalar(fields.get("url")))
+                if key.value == "ref" and repository and "tag" in mapping(child):
+                    # A Flux GitRepository on a release tag: its url names the package.
+                    add(mapping(child)["tag"], field + ".tag", repository[1], "github-tags", offset=offset)
                     continue
                 if key.value in ("image", "imageName") and isinstance(child, ScalarNode):
                     add(child, field, image_parts(value)[0], "docker", offset=offset)
