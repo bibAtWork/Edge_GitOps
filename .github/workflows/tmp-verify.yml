@@ -1,0 +1,46 @@
+name: Temporary verification
+
+# Removed again before the merge: runs the changed review against real revisions.
+on:
+  pull_request:
+    branches: [ops/talos_linux]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: pip install --quiet -r .github/renovate-coverage/requirements.txt
+      - name: Review real and synthetic image-only updates
+        run: |
+          git config user.name verify
+          git config user.email verify@example.invalid
+          tested=$(git rev-parse HEAD)
+          review() { python3 -m scripts.ci.renovate_workload_review --base "$1" --head "$2"; echo "exit $?"; }
+          synthetic() { # file, sed expression
+            sed -i "$2" "$1"
+            git commit -qam synthetic
+            review "$tested" "$(git rev-parse HEAD)"
+            git reset -q --hard "$tested"
+          }
+
+          echo "== zot, the open pull request 1574"
+          git fetch -q origin refs/pull/1574/head
+          base=$(git merge-base FETCH_HEAD origin/ops/talos_linux)
+          review "$base" "$(git rev-parse FETCH_HEAD)"
+
+          zot=cluster/base/infrastructure/12-zot/operator/helmrelease.yaml
+          dns=cluster/base/infrastructure/08-external-dns/helmrelease.yaml
+          node=cluster/base/infrastructure/35-node-exporter/helmrelease.yaml
+          job=cluster/base/infrastructure/01-seaweedfs/bucket-init-job.yaml
+          echo "== external-dns v0.24.0 to v0.99.0";  synthetic $dns 's/tag: v0\.24\.0/tag: v0.99.0/'
+          echo "== node-exporter v1.13.1 to v1.99.0"; synthetic $node 's/tag: v1\.13\.1/tag: v1.99.0/'
+          echo "== zot major 3, must be held";         synthetic $zot 's/tag: v2\.1\.23/tag: v3.0.0/'
+          echo "== busybox only, expect exit 2";       synthetic $job 's/busybox:1\.38/busybox:1.99/'
