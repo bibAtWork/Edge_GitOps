@@ -209,14 +209,18 @@ cluster baseline. It verifies Flux and the named workloads at the merge
 revision. A failed verification records a rollout regression for review.
 
 Zot uses the same workload-review workflow and the shared chart reader. CI
-requires a version-only chart change and equivalent renders of the old and
+attests a version-only chart change with equivalent renders of the old and
 new chart with the deployed values. The maintainer verifies the old chart
 and StatefulSet are ready, then confirms Flux, Helm and the StatefulSet
 converged on the merged revision with the same container images.
 
+The attestation is evidence, not a limit. A chart update of any size that
+changes what the chart renders, or that arrives together with other changes,
+has nothing to attest: the preflight passes it on, and it merges like any
+other chart, judged by the image gate and the cluster's health.
+
 ExternalDNS, node-exporter and Zot also take a pull request that moves only
-`values.image.tag`. The tag has to go forward within its major, the major may
-not pass that of the pinned chart's `appVersion`, and the chart's two renders
+`values.image.tag`. The tag has to go forward within its major, and the chart's two renders
 may differ in that image and nothing else. There is no run of the new image
 before the merge: the image gate judges it, and the cluster's health after
 the merge. Such an update is an ordinary one to the maintainer, not a chart
