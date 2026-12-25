@@ -42,9 +42,17 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       volumes:
+        # On the NVMe, not emptyDir: node-local storage is the system SSD that
+        # etcd shares. The volume goes with the pod (longhorn-scratch: Delete).
         - name: stage
-          emptyDir:
-            sizeLimit: 10Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: longhorn-scratch
+                resources:
+                  requests:
+                    storage: 10Gi
         - name: tmp
           emptyDir: {}
       initContainers:
