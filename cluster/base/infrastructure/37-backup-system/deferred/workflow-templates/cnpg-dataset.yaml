@@ -168,9 +168,17 @@ spec:
         limit: 1
         retryPolicy: Always
       volumes:
+        # On the NVMe, not emptyDir: node-local storage is the system SSD that
+        # etcd shares. The volume goes with the pod (longhorn-scratch: Delete).
         - name: stage
-          emptyDir:
-            sizeLimit: 20Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: longhorn-scratch
+                resources:
+                  requests:
+                    storage: 20Gi
         - name: tmp
           emptyDir: {}
       initContainers:
@@ -592,13 +600,12 @@ spec:
               postgresql:
                 shared_preload_libraries: ${PRELOAD:-[]}
                 extensions: ${EXTENSIONS:-[]}
-              # local-path, not longhorn: this cluster's longhorn classes are
-              # all Retain, so every scratch cluster left its volume behind
-              # (four leaked in testing, 2026-09-13). local-path is Delete,
-              # and a scratch database is small and lives for minutes.
+              # longhorn-scratch: on the NVMe, off the system SSD etcd shares,
+              # and Delete, so a scratch cluster leaves no volume behind (the
+              # Retain classes leaked four in testing, 2026-09-13).
               storage:
                 size: $SIZE
-                storageClass: local-path
+                storageClass: longhorn-scratch
               resources:
                 requests:
                   cpu: 50m
