@@ -6,9 +6,10 @@ explicit; the CLI builds admission requests (DELETE has a null object). A skippe
 rule cannot pass a positive/negative case. Mutation compares the whole resulting
 object, including preservation of explicitly chosen history limits.
 
-CLI archives are verified against reviewed upstream SHA256 sums. When changing
-the controller release, update kyverno-cli-checksums.json from the official
-release checksums.txt. KYVERNO_CLI may name a locally installed matching binary.
+A downloaded CLI archive must match the pinned SHA256 and carry the signature of
+Kyverno's own release workflow for that tag (cosign, required in CI). Renovate moves
+the pins in kyverno-cli-checksums.json together with the Kyverno release.
+KYVERNO_CLI may name a locally installed matching binary.
 RBAC, API defaulting and webhook registration still need live dry-run checks.
 """
 import argparse
@@ -18,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -35,6 +37,8 @@ POLICIES = ROOT / "cluster/base/infrastructure/19-kyverno/policies"
 # `kyverno test` suites, for what the admission fixtures cannot express (deleting policies,
 # repository-wide rules). They run with the same verified CLI, so there is one version to keep.
 DECLARATIVE_TESTS = ROOT / ".github/policies/tests"
+CHECKSUMS = Path(__file__).with_name("kyverno-cli-checksums.json")
+RELEASE_WORKFLOW = "https://github.com/kyverno/kyverno/.github/workflows/release-publish.yaml@refs/tags/"
 
 
 def check_coverage(policies, fixtures):
@@ -98,6 +102,36 @@ def cli_version_matches(output, version):
     return any(line.strip() in expected for line in output.splitlines())
 
 
+def pinned_checksum(checksums, system, version):
+    entry = checksums.get(f"{system}_x86_64", {})
+    if entry.get("version") != version:
+        raise ValueError(f"no {system} checksum for Kyverno {version}: {CHECKSUMS.name} holds "
+                         f"{entry.get('version') or 'none'}; it moves in the same update as the controller")
+    return entry["sha256"]
+
+
+def verify_signature(archive, bundle, version, required, which=shutil.which, run=subprocess.run):
+    """Require that Kyverno's release workflow signed this archive for this tag."""
+    cosign = which("cosign")
+    if not cosign:
+        if required:
+            raise ValueError("cosign is required to verify the Kyverno CLI signature")
+        print("cosign is not installed: signature not verified, checksum only", file=sys.stderr)
+        return False
+    process = run([cosign, "verify-blob", "--bundle", str(bundle),
+                   "--certificate-identity", RELEASE_WORKFLOW + version,
+                   "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com",
+                   str(archive)], capture_output=True, text=True, timeout=120)
+    if process.returncode != 0:
+        raise ValueError(f"Kyverno CLI signature verification failed: {process.stderr[-500:]}")
+    return True
+
+
+def download(url):
+    with urllib.request.urlopen(url, timeout=60) as response:
+        return response.read()
+
+
 def install_cli(directory, version):
     override = os.environ.get("KYVERNO_CLI")
     if override:
@@ -106,16 +140,16 @@ def install_cli(directory, version):
         system = platform.system().lower()
         if system not in ("linux", "windows") or platform.machine().lower() not in ("amd64", "x86_64"):
             raise ValueError("set KYVERNO_CLI to a matching binary on this platform")
-        checksums = json.loads(Path(__file__).with_name("kyverno-cli-checksums.json").read_text())
-        checksum = checksums.get(version, {}).get(f"{system}_x86_64")
-        if not checksum:
-            raise ValueError(f"review and record the upstream CLI checksum for {version} {system}")
+        checksum = pinned_checksum(json.loads(CHECKSUMS.read_text()), system, version)
         archive_name = f"kyverno-cli_{version}_{system}_x86_64." + ("zip" if system == "windows" else "tar.gz")
         url = f"https://github.com/kyverno/kyverno/releases/download/{version}/{archive_name}"
-        with urllib.request.urlopen(url, timeout=60) as response:
-            archive = response.read()
+        archive = download(url)
         if hashlib.sha256(archive).hexdigest() != checksum:
             raise ValueError("Kyverno CLI archive checksum mismatch")
+        signed, bundle_file = directory / archive_name, directory / f"{archive_name}.sigstore.json"
+        signed.write_bytes(archive)
+        bundle_file.write_bytes(download(f"{url}.sigstore.json"))
+        verify_signature(signed, bundle_file, version, required=bool(os.environ.get("CI")))
         binary = directory / ("kyverno.exe" if system == "windows" else "kyverno")
         # Extract only the binary, never arbitrary archive paths.
         if system == "windows":
