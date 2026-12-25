@@ -210,6 +210,20 @@ new chart with the deployed values. The maintainer verifies the old chart
 and StatefulSet are ready, then confirms Flux, Helm and the StatefulSet
 converged on the merged revision with the same container images.
 
+ExternalDNS, node-exporter and Zot also take a pull request that moves only
+`values.image.tag`. The tag has to go forward within its major, the major may
+not pass that of the pinned chart's `appVersion`, and the chart's two renders
+may differ in that image and nothing else. There is no run of the new image
+before the merge: the image gate judges it, and the cluster's health after
+the merge. Such an update is an ordinary one to the maintainer, not a chart
+update: it needs a healthy cluster beforehand, and an unhealthy one
+afterwards is reverted.
+
+A profile's test covers its own image. A pull request that moves only another
+image in the same file (the busybox init container of the bucket-init Job),
+forward within its major, needs no profile test; when the profile's image
+moves with it, that one is still tested.
+
 If Helm reports an upgrade failure twice for the same Zot version and Flux
 revision, the worker applies the review hold and opens a revert PR that
 restores the exact parent Git tree. It pauses further merges while that
