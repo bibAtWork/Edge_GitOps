@@ -136,21 +136,31 @@ spec:
           # Successful pods go at once; failed ones stay so their logs can be
           # read. The Workflow objects -- the run history -- go after a week,
           # two if they failed.
+          # Argo's init container copies its 180 MB executor into this volume in
+          # every pod. On disk that was about 14 GB a night on the system SSD that
+          # etcd shares (2026-12-25, 79 pods); in memory it is gone with the pod.
+          podSpecPatch: |
+            volumes:
+              - name: var-run-argo
+                emptyDir:
+                  medium: Memory
+                  sizeLimit: 256Mi
           podGC:
             strategy: OnPodSuccess
           ttlStrategy:
             secondsAfterSuccess: 604800
             secondsAfterFailure: 1209600
 
-    # The init and wait containers Argo injects into every workflow pod. 128Mi
-    # OOM-killed the init container on the first run; 256Mi is what it needs.
+    # The init and wait containers Argo injects into every workflow pod. The init
+    # container writes the executor into a memory-backed volume (podSpecPatch
+    # above), which counts against this limit on top of what it used itself.
     executor:
       resources:
         requests:
           cpu: 10m
           memory: 64Mi
         limits:
-          memory: 256Mi
+          memory: 512Mi
       securityContext:
         runAsNonRoot: true
         allowPrivilegeEscalation: false
