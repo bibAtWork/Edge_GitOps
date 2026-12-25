@@ -19,8 +19,9 @@ spec:
         name: recovery-object-store
         key: secret_access_key
     data:
-      # Reduce the bytes written to SeaweedFS and copied by recovery-point.
-      compression: lz4
+      # Not compressed: restic cannot deduplicate a compressed stream, so with lz4
+      # nearly the whole database counted as new every night (798 of 817 MiB on
+      # 2026-12-25) and was uploaded to the vault again. restic compresses itself.
       # Use one uploader capped at 16 MiB/s to reduce contention with etcd.
       jobs: 1
       additionalCommandArgs:
