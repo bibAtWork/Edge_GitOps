@@ -1,4 +1,4 @@
-﻿name: Trivy CVE gate
+name: Trivy CVE gate
 
 on:
   pull_request:
@@ -80,6 +80,16 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
 
+      # The steps below that are not the image gate itself run from the base
+      # branch: the pull request's head may predate them, and must not choose
+      # what they do.
+      - name: Checkout the gate's helpers from the base branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.base_ref }}
+          path: .gate
+          persist-credentials: false
+
       # Pinned release tarball rather than `install.sh | sh` off the `main`
       # branch. That form fetched an unversioned script from a moving branch and
       # piped it straight into a shell: unpinned remote code execution in CI, and
@@ -156,24 +166,7 @@ jobs:
         env:
           LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          mapfile -t LABEL_LIST < <(printf '%s' "$LABELS" | jq -r '.[]')
-          ARGS=()
-          for l in "${LABEL_LIST[@]}"; do ARGS+=(--label "$l"); done
-
-          SCANNED_BASE=$(git rev-parse --verify "refs/remotes/origin/$BASE_REF")
-          echo "scanned_base=$SCANNED_BASE" >> "$GITHUB_OUTPUT"
-          python3 scripts/pr-image-gate.py \
-            --base "$SCANNED_BASE" --head HEAD \
-            --scan --helm helm --trivy trivy --crane crane \
-            "${ARGS[@]}" \
-            --json /tmp/image-gate.json \
-            --report /tmp/image-gate.md \
-            --github-output "$GITHUB_OUTPUT" \
-            --quiet
-
-          echo "── verdict ──"
-          cat /tmp/image-gate.md
+        run: python3 -I .gate/scripts/ci/automerge.py gate
 
       - name: Review a held chart for equivalent rollout configuration
         id: chart_review
@@ -181,28 +174,15 @@ jobs:
         env:
           BASE_SHA: ${{ steps.decision.outputs.scanned_base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git show "$BASE_SHA:scripts/ci/renovate_chart_review.py" > /tmp/renovate-chart-review.py
-          # A policy hold is normal and does not attest success.
-          version=$(python3 /tmp/renovate-chart-review.py --base "$BASE_SHA" --head "$HEAD_SHA") || {
-            outcome=$?
-            printf '%s\n' "$version"
-            if [ "$outcome" = 2 ]; then exit 0; fi
-            exit "$outcome"
-          }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+        run: python3 -I .gate/scripts/ci/automerge.py chart-review
 
       # One comment per PR, rewritten on each run. Every Renovate rebase reruns the gate, and
-      # posting anew left up to dozens of identical reports on one PR. The script comes from
-      # the scanned base: the checkout is the PR head, which may predate it.
+      # posting anew left up to dozens of identical reports on one PR.
       - name: Post image gate report
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ steps.decision.outputs.scanned_base }}
-        run: |
-          git show "$BASE_SHA:scripts/ci/pr_comment.py" > /tmp/pr-comment.py
-          python3 -I /tmp/pr-comment.py --repo "$GITHUB_REPOSITORY" --pr "$PR" --body-file /tmp/image-gate.md
+        run: python3 -I .gate/scripts/ci/automerge.py comment
 
       # ── Label auto-merges that still land on a HIGH/CRITICAL image ───────────
       # Chosen policy (the still_high flag in pr-image-gate.py): keep
@@ -214,19 +194,15 @@ jobs:
         if: steps.decision.outputs.still_high == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh label create cvss-high --color B60205 \
-            --description "Proposed image still has HIGH or CRITICAL findings" \
-            --force
-          gh pr edit ${{ github.event.pull_request.number }} --add-label cvss-high
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 -I .gate/scripts/ci/automerge.py label-high
 
       # ── Auto-merge if the gate raised no blocker ─────────────────────────────
       - name: Check the upgrade version policy
         if: steps.decision.outputs.should_merge == 'true'
         env:
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
-        run: |
-          python3 scripts/ci/check_upgrade_major.py --base "$SCANNED_BASE"
+        run: python3 scripts/ci/check_upgrade_major.py --base "$SCANNED_BASE"
 
       # A new Talos or Kubernetes minor waits until it has matured or scores lower
       # than the pinned release. upgrade-readiness.yml runs this gate again daily.
@@ -235,8 +211,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
-        run: |
-          python3 scripts/ci/upgrade_readiness.py --base "$SCANNED_BASE"
+        run: python3 scripts/ci/upgrade_readiness.py --base "$SCANNED_BASE"
 
   merge:
     name: Verify Renovate update for merge
@@ -262,11 +237,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
           MERGE_OWNER: ${{ vars.RENOVATE_MERGE_OWNER }}
-        run: |
-          retry=()
-          if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
-          python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
-            --wait 600 "${retry[@]}"
+        run: python3 scripts/ci/automerge.py wait-ci
       # This worker checks no health after merging, so critical components stay with the cluster's.
       - name: Merge with the existing GitHub Actions worker
         if: >-
@@ -276,28 +247,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$HEAD_SHA" \
-            --subject "chore(deps): auto-merge CI-gated update" --delete-branch
+        run: python3 scripts/ci/automerge.py merge
       - name: Attest the checked head and base for the cluster worker
         if: vars.RENOVATE_MERGE_OWNER == 'cluster'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
-        run: |
-          git fetch origin "$HEAD_SHA"
-          if ! git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- .github/renovate-coverage/package-lock.json; then
-            lock_dir=$(mktemp -d)
-            for file in package.json package-lock.json; do
-              git show "$HEAD_SHA:.github/renovate-coverage/$file" > "$lock_dir/$file"
-            done
-            npm audit --prefix "$lock_dir" --omit=dev --audit-level=moderate --ignore-scripts
-          fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
-            -f state=success -f context="renovate/verified/$BASE_SHA" \
-            -f description='Exact-head CI and image gate passed' \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+        run: python3 scripts/ci/automerge.py attest-update
 
   attest-reviewed-chart:
     name: Verify reviewed node-exporter chart and required CI
@@ -323,15 +280,7 @@ jobs:
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
           VERSION: ${{ needs.trivy-gate.outputs.reviewed_chart }}
           MERGE_OWNER: ${{ vars.RENOVATE_MERGE_OWNER }}
-        run: |
-          retry=()
-          if [[ "$MERGE_OWNER" != cluster ]]; then retry+=(--retry-interrupted); fi
-          python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
-            --wait 600 --reviewed-chart "${retry[@]}"
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
-            -f state=success -f context="renovate/reviewed-node-exporter/$BASE_SHA" \
-            -f description="Equivalent node-exporter chart $VERSION" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+        run: python3 scripts/ci/automerge.py attest-chart
 
   attest-approved-workload:
     name: Verify the approved workload security scan and CI
@@ -366,10 +315,4 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_SHA: ${{ needs.trivy-gate.outputs.scanned_base }}
-        run: |
-          python3 -m scripts.ci.renovate_ci --pr "$PR" --head "$HEAD_SHA" --base "$BASE_SHA" \
-            --wait 600 --reviewed-workload
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" \
-            -f state=success -f context="renovate/approved-workload/$BASE_SHA" \
-            -f description='Exact-head CI and workload image scan passed' \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+        run: python3 scripts/ci/automerge.py attest-workload
