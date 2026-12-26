@@ -119,6 +119,11 @@ spec:
 
   postgresql:
     parameters:
+      # A forced switch writes a full 16 MB segment however little it holds, so
+      # the 5 min default cost each active database up to 4.6 GB of SSD a day.
+      # An hour bounds what a lost volume loses; the offsite copy is nightly.
+      # The PITR drills aim further back than this on purpose.
+      archive_timeout: '1h'
       # Conservative defaults for a small instance sharing a node with everything
       # else. max_connections stays modest because each backend costs memory.
       max_connections: "100"

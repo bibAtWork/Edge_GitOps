@@ -1,4 +1,4 @@
-# Drill 3: point-in-time recovery of Keycloak to thirty minutes ago, from the live
+# Drill 3: point-in-time recovery of Keycloak to two hours ago, from the live
 # barman archive, into a scratch cluster that never archives.
 #
 # A WorkflowTemplate, not a standalone Workflow the operator applies directly
@@ -65,8 +65,8 @@ spec:
             SERVER="$(get '{.spec.plugins[?(@.name=="barman-cloud.cloudnative-pg.io")].parameters.serverName}')"
             [ -n "$IMAGE" ] || { echo "cannot read the image of keycloak/keycloak-pg"; exit 1; }
             # PostgreSQL stops at a target time only when the archive holds a commit
-            # after it. Idle Keycloak can go ten minutes without one, so aim thirty back.
-            TARGET=$(( $(date -u +%s) - 1800 ))
+            # after it, and a segment can take an hour to be archived, so aim two back.
+            TARGET=$(( $(date -u +%s) - 7200 ))
             echo "$TARGET" > /tmp/recovered-at
             TT="$(date -u -d @"$TARGET" '+%Y-%m-%d %H:%M:%S.00000+00')"
             echo "recovering keycloak-pg as it was at $TT"

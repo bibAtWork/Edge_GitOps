@@ -551,7 +551,7 @@ which carries the actual steps.
 | [`drill-files-aws.yaml`](recovery/drill-files-aws.yaml) | Immich's photos from AWS alone: the newest `REMOTE_VERIFIED` point, found from its record in the vault, restored with `--verify` |
 | [`drill-sqlite-aws.yaml`](recovery/drill-sqlite-aws.yaml) | Paperless' database from AWS: `integrity_check` and the policy's restore checks |
 | [`drill-filer-aws.yaml`](recovery/drill-filer-aws.yaml) | route C end to end: `filer-db` from AWS, staged in the vault, recovered into a scratch cluster, checked, the staged copy removed |
-| [`drill-pitr.yaml`](recovery/drill-pitr.yaml) | route A: Keycloak thirty minutes back, from the live archive |
+| [`drill-pitr.yaml`](recovery/drill-pitr.yaml) | route A: Keycloak two hours back, from the live archive |
 | [`drill-keycloak-aws.yaml`](recovery/drill-keycloak-aws.yaml) | route C for Keycloak: its newest remotely verified database point from AWS, staged in the vault, recovered into a scratch cluster and checked against the policy's realm/user/client minimums |
 | [`drill-cnpg-aws.yaml`](recovery/drill-cnpg-aws.yaml) | route C for any CNPG database, by hand: set `dataset`; the two drills above run the same restore on a schedule |
 
