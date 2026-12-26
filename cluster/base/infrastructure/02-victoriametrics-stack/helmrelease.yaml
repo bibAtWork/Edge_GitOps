@@ -75,6 +75,11 @@ spec:
         # This deletes nothing today -- the cluster is 44 days old, so no data
         # is yet past 90 days. It caps future growth instead.
         retentionPeriod: "3"
+        # Written to disk once a minute instead of every five seconds: small parts
+        # written that often are merged again and again on the SSD. A
+        # power cut or kill can lose up to a minute; a normal stop saves all.
+        extraArgs:
+          inmemoryDataFlushInterval: "1m"
         # 7-day p95 working set 1692Mi, peak 1981Mi (2026-12-24): the request
         # is 1.25 x p95 and the limit leaves room above the peak. A request
         # below real use matters because the scheduler places on requests,
@@ -151,8 +156,11 @@ spec:
         # Keep headroom when ingestion exceeds the time-based retention estimate.
         # VictoriaLogs drops the oldest daily partitions above this threshold;
         # the 90-day limit still applies independently.
+        # inmemoryDataFlushInterval: as for vmsingle above. Audit records are
+        # also in the apiserver's own log file on the node.
         extraArgs:
           retention.maxDiskUsagePercent: "80"
+          inmemoryDataFlushInterval: "1m"
         resources:
           requests:
             memory: "256Mi"
