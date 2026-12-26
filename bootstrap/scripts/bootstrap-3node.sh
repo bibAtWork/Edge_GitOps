@@ -254,7 +254,19 @@ else
   echo "Talos secrets already exist — skipping"
 fi
 
+# The cluster's version pins. Left to itself, `talosctl gen config` uses the
+# defaults of the workstation binary, which can be a release ahead of the node
+# image and ask for a Kubernetes that image does not support.
+VERSIONS_ENV="${REPO_ROOT}/cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env"
+_pin() { sed -n "s/^$1=//p" "${VERSIONS_ENV}" | tr -d '\r'; }
+_pinned_talos="$(_pin TALOS_VERSION)"
+_pinned_kubernetes="$(_pin KUBERNETES_VERSION)"
+: "${_pinned_talos:?TALOS_VERSION is missing from ${VERSIONS_ENV}}"
+: "${_pinned_kubernetes:?KUBERNETES_VERSION is missing from ${VERSIONS_ENV}}"
+
 talosctl gen config homelab "https://${VIP}:6443" \
+  --talos-version "${_pinned_talos}" \
+  --kubernetes-version "${_pinned_kubernetes#v}" \
   --with-secrets "${REPO_ROOT}/.talos/secrets.yaml" \
   --config-patch-control-plane "@${TALOS_DIR}/controlplane.yaml" \
   --output-dir "${REPO_ROOT}/.talos/generated" \

@@ -7,8 +7,9 @@
 #   GITHUB_OWNER=<your-github-user> GITHUB_REPO=homelab-cluster \
 #   ./bootstrap/scripts/bootstrap-1node.sh
 #
-#   Set TALOS_VERSION when the node ISO version differs from talosctl
-#   (e.g. TALOS_VERSION=v1.11.2). A post-bootstrap upgrade will be printed.
+#   Talos and Kubernetes versions come from versions.env. Set TALOS_VERSION only
+#   when the node ISO differs from it (e.g. TALOS_VERSION=v1.11.2); the upgrade
+#   to run afterwards is printed.
 #
 #   The script is idempotent: re-running resumes from where it left off.
 
@@ -205,8 +206,20 @@ export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
 
 _cfg_branch="$(_cfg 'github.branch')"
 GITHUB_BRANCH="${GITHUB_BRANCH:-${_cfg_branch:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --abbrev-ref HEAD 2>/dev/null || echo main)}}"
-TALOS_VERSION="${TALOS_VERSION:-}"
+# The cluster's version pins. Left to itself, `talosctl gen config` uses the
+# defaults of the workstation binary, which can be a release ahead of the node
+# image and ask for a Kubernetes that image does not support.
+VERSIONS_ENV="${REPO_ROOT}/cluster/base/infrastructure/15-system-upgrade-controller/config/versions.env"
+_pin() { sed -n "s/^$1=//p" "${VERSIONS_ENV}" | tr -d '\r'; }
+_pinned_talos="$(_pin TALOS_VERSION)"
+_pinned_kubernetes="$(_pin KUBERNETES_VERSION)"
+: "${_pinned_talos:?TALOS_VERSION is missing from ${VERSIONS_ENV}}"
+: "${_pinned_kubernetes:?KUBERNETES_VERSION is missing from ${VERSIONS_ENV}}"
+TALOS_VERSION="${TALOS_VERSION:-${_pinned_talos}}"
 KUBERNETES_VERSION="${KUBERNETES_VERSION:-}"
+if [[ "${TALOS_VERSION}" == "${_pinned_talos}" ]]; then
+  KUBERNETES_VERSION="${KUBERNETES_VERSION:-${_pinned_kubernetes}}"
+fi
 
 if [[ -n "${TALOS_VERSION}" && -z "${KUBERNETES_VERSION}" ]]; then
   KUBERNETES_VERSION=$(curl -fsSL \
@@ -277,10 +290,8 @@ else
   echo "Talos secrets already exist — skipping"
 fi
 
-talos_version_flag=()
-[[ -n "${TALOS_VERSION}" ]] && talos_version_flag=(--talos-version "${TALOS_VERSION}")
 kubernetes_version_flag=()
-[[ -n "${KUBERNETES_VERSION}" ]] && kubernetes_version_flag=(--kubernetes-version "${KUBERNETES_VERSION}")
+[[ -n "${KUBERNETES_VERSION}" ]] && kubernetes_version_flag=(--kubernetes-version "${KUBERNETES_VERSION#v}")
 
 _gen_dir="${REPO_ROOT}/.talos/generated"
 _talosconfig_bak="${_gen_dir}/talosconfig.bak"
@@ -294,7 +305,7 @@ talosctl gen config homelab "https://${NODE_IP}:6443" \
   --config-patch-control-plane "@${TALOS_DIR}/controlplane.yaml" \
   --output-dir "${_gen_dir}" \
   --force \
-  "${talos_version_flag[@]}" \
+  --talos-version "${TALOS_VERSION}" \
   "${kubernetes_version_flag[@]}"
 
 # Restore the existing talosconfig if the node is already running
@@ -447,10 +458,10 @@ echo "  2. Commit the recovery system's AWS credentials written by make-recovery
 echo "     and the other SOPS-encrypted secrets apply-config.py just wrote from config.json"
 echo "  3. Store bootstrap/config.json and the SOPS age key in your offline password manager"
 echo ""
-if [[ -n "${TALOS_VERSION}" ]]; then
-  _client_ver=$(talosctl version --client 2>/dev/null | awk '/Tag:/{print $2}')
-  echo "Node is running ${TALOS_VERSION} — upgrade to match talosctl:"
-  echo "  talosctl upgrade --nodes ${NODE_IP} --image ghcr.io/siderolabs/talos:${_client_ver}"
+if [[ "${TALOS_VERSION}" != "${_pinned_talos}" ]]; then
+  echo "The node was configured for ${TALOS_VERSION}; the repository pins ${_pinned_talos}. Upgrade with"
+  echo "the factory image, which carries the iSCSI extension Longhorn needs:"
+  echo "  talosctl upgrade --nodes ${NODE_IP} --image factory.talos.dev/installer/$(_pin SCHEMATIC_ID):${_pinned_talos}"
   echo ""
 fi
 echo "IMPORTANT: Delete local key files after storing offline:"

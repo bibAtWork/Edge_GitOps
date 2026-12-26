@@ -549,5 +549,39 @@ class KustomizeReplacements(unittest.TestCase):
         self.assertIsNone(kustomize_replacements.tag(None))
 
 
+class WorkstationTools(unittest.TestCase):
+    PINS = {"TALOS_VERSION": "v1.14.9", "KUBERNETES_VERSION": "v1.37.4"}
+
+    @staticmethod
+    def tools(talosctl="1.14.9", kubectl="1.37.4"):
+        return f'# comment\ntalosctl_version:  "{talosctl}"\nkubectl_version:   "{kubectl}"\n'
+
+    def test_matching_tools_pass(self):
+        self.assertEqual(version_pins.tool_skew(self.tools(), self.PINS), [])
+
+    def test_patch_differences_pass(self):
+        self.assertEqual(version_pins.tool_skew(self.tools("1.14.12", "1.37.0"), self.PINS), [])
+
+    def test_talosctl_a_minor_ahead_or_behind_fails(self):
+        for talosctl in ("1.15.0", "1.13.9"):
+            with self.subTest(talosctl=talosctl):
+                errors = version_pins.tool_skew(self.tools(talosctl=talosctl), self.PINS)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("talosctl_version", errors[0])
+
+    def test_kubectl_may_differ_by_one_minor_only(self):
+        self.assertEqual(version_pins.tool_skew(self.tools(kubectl="1.38.0"), self.PINS), [])
+        errors = version_pins.tool_skew(self.tools(kubectl="1.39.0"), self.PINS)
+        self.assertIn("kubectl_version", errors[0])
+
+    def test_a_missing_value_is_not_a_pass(self):
+        self.assertEqual(len(version_pins.tool_skew("talosctl_version: latest\n", self.PINS)), 2)
+        self.assertEqual(len(version_pins.tool_skew(self.tools(), {})), 2)
+
+    def test_the_repository_passes(self):
+        self.assertEqual(version_pins.tool_skew(version_pins.TOOL_VARS.read_text(encoding="utf-8"),
+                                                common.read_versions_env()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
