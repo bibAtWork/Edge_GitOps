@@ -28,6 +28,12 @@ spec:
   enablePDB: false
   stopDelay: 300
 
+  # One instance: nothing waits to take over, so renew every 15 s instead of
+  # every 2 s. Each renewal is an etcd write and an audit record.
+  primaryLease:
+    leaseDurationSeconds: 60
+    renewDeadlineSeconds: 40
+    retryPeriodSeconds: 15
   postgresql:
     # VectorChord's index access method must be loaded at server start.
     shared_preload_libraries:

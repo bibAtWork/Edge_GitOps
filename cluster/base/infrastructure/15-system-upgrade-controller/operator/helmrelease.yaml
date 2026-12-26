@@ -120,4 +120,8 @@ spec:
                 # trips StuckUpgradeJob (04-grafana/helmrelease.yaml) -- well
                 # before it can repeat a costly failure mode 14 times over.
                 SYSTEM_UPGRADE_JOB_BACKOFF_LIMIT: "5"
+                # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
+                CATTLE_ELECTION_LEASE_DURATION: "60s"
+                CATTLE_ELECTION_RENEW_DEADLINE: "40s"
+                CATTLE_ELECTION_RETRY_PERIOD: "15s"
                 SYSTEM_UPGRADE_JOB_KUBECTL_IMAGE: "rancher/kuberlr-kubectl:v9.0.7"

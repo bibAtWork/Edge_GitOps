@@ -117,6 +117,12 @@ spec:
     limits:
       memory: 1Gi
 
+  # One instance: nothing waits to take over, so renew every 15 s instead of
+  # every 2 s. Each renewal is an etcd write and an audit record.
+  primaryLease:
+    leaseDurationSeconds: 60
+    renewDeadlineSeconds: 40
+    retryPeriodSeconds: 15
   postgresql:
     parameters:
       # A forced switch writes a full 16 MB segment however little it holds, so

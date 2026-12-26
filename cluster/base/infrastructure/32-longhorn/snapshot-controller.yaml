@@ -43,6 +43,10 @@ spec:
       args:
         leaderElection: true
         leaderElectionNamespace: "$(NAMESPACE)"
+        # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
+        leaderElectionLeaseDuration: 60s
+        leaderElectionRenewDeadline: 40s
+        leaderElectionRetryPeriod: 15s
         httpEndpoint: ":8080"
         # Longhorn does not enable CSI VolumeGroupSnapshot support.
         featureGates: CSIVolumeGroupSnapshot=false
