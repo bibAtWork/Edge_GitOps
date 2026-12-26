@@ -1,0 +1,16 @@
+# Flux applies itself: its controllers, CRDs, sync objects and signer key, from
+# the same directory `flux bootstrap` writes. Without this a merged Flux update
+# or patch never reaches the cluster.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../flux-system
+patches:
+  # base/platform already declares the Namespace, with its Pod Security labels.
+  # `flux bootstrap` applies flux-system/ alone and still gets it from there.
+  - patch: |
+      $patch: delete
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: flux-system

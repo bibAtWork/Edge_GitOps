@@ -5,6 +5,18 @@ resources:
 - gotk-sync.yaml
 - flux-verify-allowed-signers.yaml
 patches:
+# Flux applies these itself (../flux-components). Pruning must never remove them:
+# a reverted or mistyped reference would otherwise delete Flux, and with its
+# CRDs every Kustomization and HelmRelease.
+- target:
+    name: .*
+  patch: |
+    apiVersion: v1
+    kind: any
+    metadata:
+      name: any
+      annotations:
+        kustomize.toolkit.fluxcd.io/prune: disabled
 # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
 - target:
     kind: Deployment
