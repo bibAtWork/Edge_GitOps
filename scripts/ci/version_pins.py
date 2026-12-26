@@ -182,26 +182,28 @@ def cmd_talos_support():
 
 # ── tools ────────────────────────────────────────────────────────────────────
 #
-# The workstation binaries configure the cluster. talosctl was bumped to 1.15
-# while the cluster stayed on 1.14, so a rebuild would have generated a config
-# for a Kubernetes the node image does not support. talosctl stays on the
-# cluster's minor; kubectl follows Kubernetes' one-minor skew policy.
+# The workstation binaries operate the cluster. talosctl must not be older than
+# the cluster's Talos and may lead it by one minor: the bootstrap scripts pass
+# both versions to `gen config`, and an exact match would deadlock a minor
+# update, which arrives as two separate pull requests -- the workstation one has
+# to be able to merge first. kubectl follows Kubernetes' one-minor skew policy.
 
 TOOL_VARS = ROOT / "bootstrap/ansible/group_vars/all.yml"
-TOOLS = (("talosctl_version", "TALOS_VERSION", 0), ("kubectl_version", "KUBERNETES_VERSION", 1))
+# tool, pin, minors it may be behind, minors it may be ahead
+TOOLS = (("talosctl_version", "TALOS_VERSION", 0, 1), ("kubectl_version", "KUBERNETES_VERSION", 1, 1))
 
 
 def tool_skew(tool_vars, pins):
     """-> error lines for group_vars text against versions.env values."""
     errors = []
-    for tool, pin, skew in TOOLS:
+    for tool, pin, behind, ahead in TOOLS:
         found = re.search(rf'^{tool}:\s*"?v?(\d+)\.(\d+)\.\d+"?\s*$', tool_vars, re.M)
         wanted = re.match(r"^v(\d+)\.(\d+)\.\d+$", pins.get(pin, ""))
         if not found or not wanted:
             errors.append(f"{tool} or {pin} is missing or not a plain X.Y.Z version")
-        elif found[1] != wanted[1] or abs(int(found[2]) - int(wanted[2])) > skew:
-            allowed = "the same minor" if not skew else f"within {skew} minor"
-            errors.append(f"{tool} {found[1]}.{found[2]} does not fit {pin} {pins[pin]}: it must be {allowed}")
+        elif found[1] != wanted[1] or not -behind <= int(found[2]) - int(wanted[2]) <= ahead:
+            errors.append(f"{tool} {found[1]}.{found[2]} does not fit {pin} {pins[pin]}: it may be "
+                          f"{behind} minor behind and {ahead} ahead")
     return errors
 
 

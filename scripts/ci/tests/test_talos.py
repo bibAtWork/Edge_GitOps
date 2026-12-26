@@ -562,8 +562,12 @@ class WorkstationTools(unittest.TestCase):
     def test_patch_differences_pass(self):
         self.assertEqual(version_pins.tool_skew(self.tools("1.14.12", "1.37.0"), self.PINS), [])
 
-    def test_talosctl_a_minor_ahead_or_behind_fails(self):
-        for talosctl in ("1.15.0", "1.13.9"):
+    def test_talosctl_may_lead_by_one_minor(self):
+        # The workstation update of a new Talos minor has to merge before the cluster's.
+        self.assertEqual(version_pins.tool_skew(self.tools(talosctl="1.15.0"), self.PINS), [])
+
+    def test_talosctl_behind_or_two_ahead_fails(self):
+        for talosctl in ("1.16.0", "1.13.9"):
             with self.subTest(talosctl=talosctl):
                 errors = version_pins.tool_skew(self.tools(talosctl=talosctl), self.PINS)
                 self.assertEqual(len(errors), 1)
