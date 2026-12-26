@@ -43,6 +43,12 @@ spec:
           registry: reg.kyverno.io
           repository: kyverno/kyverno
           tag: v1.20.0
+        # Renewed every 15 s instead of every 2 s on all four controllers: one
+        # replica each, and every renewal is an etcd write. The chart derives
+        # the lease (6x) from this, so a restarted controller can wait up to
+        # 90 s before it leads again. Admission requests do not wait for that.
+        extraArgs:
+          leaderElectionRetryPeriod: 15s
       initContainer:
         image:
           registry: reg.kyverno.io
@@ -82,6 +88,8 @@ spec:
         registry: reg.kyverno.io
         repository: kyverno/background-controller
         tag: v1.20.0
+      extraArgs:
+        leaderElectionRetryPeriod: 15s
       resources:
         requests:
           cpu: 50m
@@ -97,6 +105,8 @@ spec:
       # A DeletingPolicy loads up to 500 matched objects at once. The SBOM
       # reports of policies/sbom-report-retention.yaml peaked above 850Mi; a run
       # that does not finish is repeated at every start, so the pod crash-loops.
+      extraArgs:
+        leaderElectionRetryPeriod: 15s
       resources:
         requests:
           cpu: 50m
@@ -119,6 +129,8 @@ spec:
         registry: reg.kyverno.io
         repository: kyverno/reports-controller
         tag: v1.20.0
+      extraArgs:
+        leaderElectionRetryPeriod: 15s
       resources:
         requests:
           cpu: 50m
