@@ -15,6 +15,11 @@ DEFERRED_GROUPS = {
 }
 
 
+PRUNE = "kustomize.toolkit.fluxcd.io/prune"
+FLUX_CONTROLLERS = {f"{name}-controller" for name in (
+    "source", "kustomize", "helm", "notification", "image-reflector", "image-automation")}
+
+
 def render(path):
     result = subprocess.run(
         ["kubectl", "kustomize", "--load-restrictor", "LoadRestrictionsNone", str(path)],
@@ -435,11 +440,30 @@ def check_envoy_crd_source(docs):
     assert crds["prune"] is False, "Pruning a CRD deletes every object of its kind"
 
 
+def check_flux_self_management(docs):
+    """Flux applies its own controllers from git, and pruning may never take them away."""
+    flux = [d for d in docs if d["metadata"].get("labels", {}).get("app.kubernetes.io/part-of") == "flux"]
+    deployed = {d["metadata"]["name"] for d in flux if d["kind"] == "Deployment"}
+    missing = sorted(FLUX_CONTROLLERS - deployed)
+    assert not missing, f"Flux does not apply its own {missing}"
+    own = {("Namespace", "flux-system"), ("GitRepository", "flux-system"),
+           ("Kustomization", "flux-system"), ("Secret", "flux-git-verify")}
+    absent = sorted(own - {(d["kind"], d["metadata"]["name"]) for d in docs})
+    assert not absent, f"Flux's own objects are not applied: {absent}"
+    unprotected = sorted(f"{d['kind']}/{d['metadata']['name']}" for d in docs
+                         if (d in flux or (d["kind"], d["metadata"]["name"]) in own)
+                         and d["metadata"].get("annotations", {}).get(PRUNE) != "disabled")
+    assert not unprotected, f"Pruning could remove Flux itself: {unprotected}"
+
+
 def check_profile(profile):
     root = render(f"cluster/overlays/{profile}")
     config = render(f"cluster/overlays/{profile}-config")
     docs = root + config
     check_envoy_crd_source(docs)
+    # Only where Flux's generated manifests are committed.
+    if (ROOT / f"cluster/overlays/{profile}/flux-system").exists():
+        check_flux_self_management(root)
     identities = [(d["apiVersion"].split("/")[0], d["kind"],
                    d["metadata"].get("namespace"), d["metadata"]["name"]) for d in docs]
     assert len(identities) == len(set(identities)), "Duplicate ownership across Flux inventories"

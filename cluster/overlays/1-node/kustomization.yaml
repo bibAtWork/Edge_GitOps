@@ -3,7 +3,7 @@ kind: Kustomization
 resources:
   - ../../base/platform
   - flux-kustomizations/config.yaml
-  - flux-system/gotk-sync.yaml
+  - flux-components
   - flux-kustomizations/operators-ready.yaml
 
 patches:
