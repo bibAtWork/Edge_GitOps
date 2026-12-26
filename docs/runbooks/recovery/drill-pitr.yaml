@@ -1,4 +1,4 @@
-# Drill 3: point-in-time recovery of Keycloak to thirty minutes ago, from the
+# Drill 3: point-in-time recovery of Keycloak to two hours ago, from the
 # live barman archive, into a scratch cluster that never archives.
 #
 # The template this submits is Flux-managed (37-backup-system/deferred/workflow-templates/

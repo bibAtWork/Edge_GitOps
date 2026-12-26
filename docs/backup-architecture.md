@@ -86,7 +86,7 @@ flowchart LR
 
 | When | What |
 |---|---|
-| continuous | CNPG WAL archiving, a 7-day point-in-time window per database |
+| continuous | CNPG WAL archiving, at least hourly; a 7-day point-in-time window per database |
 | 01:00 daily | recovery points, one Workflow per application |
 | 03:00 daily | promotion to AWS |
 | 04:00 daily | local retention: 7 daily, 3 weekly, 3 monthly |

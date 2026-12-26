@@ -43,6 +43,11 @@ spec:
         extension_control_path: [usr/share/postgresql/18]
         dynamic_library_path: [usr/lib/postgresql/18/lib]
     parameters:
+      # A forced switch writes a full 16 MB segment however little it holds, so
+      # the 5 min default cost each active database up to 4.6 GB of SSD a day.
+      # An hour bounds what a lost volume loses; the offsite copy is nightly.
+      # The PITR drills aim further back than this on purpose.
+      archive_timeout: '1h'
       max_connections: "100"
       shared_buffers: "128MB"
       effective_cache_size: "512MB"
