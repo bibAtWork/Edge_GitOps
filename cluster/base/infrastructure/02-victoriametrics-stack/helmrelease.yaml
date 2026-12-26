@@ -98,17 +98,11 @@ spec:
           # hostPath on the system disk, so these no longer share an I/O queue with
           # etcd and can be backed up at the volume level.
           #
-          # Sizes follow RETENTION, not current usage. 25Gi was sized for
-          # 62MB/day against 12-month retention, ~22GB at steady state.
-          #
-          # That retention is now 3 months and the apiserver histograms above are
-          # dropped, so this claim is roughly four times larger than the new
-          # steady state needs -- and it stays 25Gi regardless, because Longhorn
-          # can grow a volume but cannot shrink one. Reclaiming it would mean
-          # provisioning a smaller volume and copying across, which is real risk
-          # and downtime to recover space nothing else is currently waiting on.
-          # Left deliberately oversized; revisit only if the ~238GiB Longhorn
-          # budget (30% of 340GiB is reserved) starts blocking a real claim.
+          # Sizes follow RETENTION, not current usage. Measured 2026-12-26: about
+          # 5GB of samples a month plus 7GB of index. Retention "3" drops whole
+          # months, so just before a drop the store holds close to four:
+          # about 27GB. 25Gi would have filled in late January. Longhorn can
+          # grow a volume but cannot shrink one.
           #
           # vlsingle is sized separately below. Its earlier 20Gi estimate was
           # exceeded and caused read-only log storage on 2026-10-16.
@@ -147,7 +141,7 @@ spec:
           storageClassName: longhorn
           resources:
             requests:
-              storage: 25Gi
+              storage: 40Gi
 
     vlsingle:
       enabled: true
