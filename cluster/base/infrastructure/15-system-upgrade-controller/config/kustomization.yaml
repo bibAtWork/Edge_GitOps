@@ -22,6 +22,7 @@ resources:
   - plans/talos-kubernetes-upgrade.yaml
   - fleet-health-script-configmap.yaml
   - fleet-health-cronjob.yaml
+  - talos-credential-check.yaml
 
 # Single source of truth for every Talos version pin the Plans above use.
 # Generates the talos-versions ConfigMap and, via `replacements` below,
@@ -29,6 +30,10 @@ resources:
 # file a routine version bump touches in this directory. See versions.env for
 # the one pin this cannot reach.
 configMapGenerator:
+  - name: talos-credential-check
+    namespace: cattle-system
+    files:
+      - talos-credential-check.py
   - name: talos-versions
     # Must match the Plans' own namespace: configMapKeyRef is namespace-scoped
     # to the pod reading it, and the upgrade Jobs SUC creates run in
