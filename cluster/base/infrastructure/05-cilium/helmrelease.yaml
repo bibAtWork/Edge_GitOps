@@ -132,6 +132,10 @@ spec:
     # Required for CiliumL2AnnouncementPolicy to work.
     l2announcements:
       enabled: true
+      # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
+      leaseDuration: 60s
+      leaseRenewDeadline: 40s
+      leaseRetryPeriod: 15s
 
     # Egress Gateway routes internet-bound traffic through a dedicated node.
     # Pair with a CiliumClusterwideNetworkPolicy to enforce HTTPS-only egress.
@@ -145,6 +149,11 @@ spec:
         enabled: false
 
     operator:
+      # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
+      extraArgs:
+        - --leader-election-lease-duration=60s
+        - --leader-election-renew-deadline=40s
+        - --leader-election-retry-period=15s
       prometheus:
         enabled: true
         serviceMonitor:

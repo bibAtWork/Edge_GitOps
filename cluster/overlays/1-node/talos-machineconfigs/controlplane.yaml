@@ -205,10 +205,20 @@ cluster:
       # Applied live via `talosctl patch machineconfig` (NOT apply-config --
       # see the placeholder warning at the top of this file).
       terminated-pod-gc-threshold: "50"
+      # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record. A restarted
+      # process waits for the old lease to expire, so up to a minute after boot.
+      leader-elect-lease-duration: 60s
+      leader-elect-renew-deadline: 40s
+      leader-elect-retry-period: 15s
 
   scheduler:
     extraArgs:
       bind-address: 0.0.0.0
+      # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record. A restarted
+      # process waits for the old lease to expire, so up to a minute after boot.
+      leader-elect-lease-duration: 60s
+      leader-elect-renew-deadline: 40s
+      leader-elect-retry-period: 15s
 
   apiServer:
     # Measured over 7 days to 2026-12-24: 5500Mi p95, 5970Mi peak, steady at

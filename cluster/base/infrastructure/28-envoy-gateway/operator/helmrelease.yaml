@@ -44,3 +44,12 @@ spec:
     # applied by crds.yaml from the tag of this chart version.
     crds:
       enabled: false
+    # Renewed every 15 s instead of every 2-5 s: each renewal is an etcd write and an audit record.
+    config:
+      envoyGateway:
+        provider:
+          kubernetes:
+            leaderElection:
+              leaseDuration: 60s
+              renewDeadline: 40s
+              retryPeriod: 15s
