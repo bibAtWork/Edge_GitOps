@@ -6,15 +6,8 @@ metadata:
 data:
   config.yaml: |
     receivers:
-      hostmetrics:
-        collection_interval: 30s
-        scrapers:
-          cpu: {}
-          memory: {}
-          disk: {}
-          network: {}
-          filesystem: {}
-          load: {}
+      # No hostmetrics receiver: node-exporter measures the node. This one read
+      # the collector's own container view and no dashboard or alert used it.
       filelog:
         include:
           - /var/log/pods/*/*/*.log
@@ -156,7 +149,7 @@ data:
                     without_units: true
       pipelines:
         metrics:
-          receivers: [hostmetrics, prometheus, otlp]
+          receivers: [prometheus, otlp]
           processors: [memory_limiter, batch, resource]
           exporters: [prometheusremotewrite]
         logs:

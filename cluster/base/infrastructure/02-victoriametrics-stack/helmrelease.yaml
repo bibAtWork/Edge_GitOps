@@ -259,6 +259,25 @@ spec:
     # recorded output was already unread, which is what made the metric
     # expendable. To get those rules back, re-enable the metric in the machine
     # config first.
+    # Every pod's network namespace holds the tunnel devices tunl0, sit0 and
+    # ip6tnl0. Nothing is routed over them: a quarter of the container network
+    # series, never anything but zero.
+    kubelet:
+      vmScrapes:
+        cadvisor:
+          spec:
+            # The chart's three rules are repeated: a list replaces the default.
+            metricRelabelConfigs:
+              - action: labeldrop
+                regex: (uid)
+              - action: labeldrop
+                regex: (id|name)
+              - action: drop
+                source_labels: [__name__]
+                regex: (rest_client_request_duration_seconds_bucket|rest_client_request_duration_seconds_sum|rest_client_request_duration_seconds_count)
+              - action: drop
+                source_labels: [__name__, interface]
+                regex: container_network_.*;(tunl0|sit0|ip6tnl0)
     kubeApiServer:
       vmScrape:
         spec:
