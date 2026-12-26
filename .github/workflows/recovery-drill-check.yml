@@ -8,14 +8,14 @@ name: Recovery drill overdue check
 # don't record how long a restore took, only pass/fail), but it closes the
 # other half: something now notices if the log goes stale.
 #
-# Like cluster-health.yml and trivy-auto-patch.yml, this workflow file's
+# Like trivy-auto-patch.yml, this workflow file's
 # schedule trigger reads from the DEFAULT branch regardless of which branch
 # it checks out -- confirmed the hard way twice already in this repo's
 # history (#439, #438). It must be forward-ported to main to actually fire;
 # see those two fixes for the same lesson.
 #
 # No cluster access needed -- this only reads a file from the repo -- so
-# unlike cluster-health.yml this runs on a GitHub-hosted runner.
+# this runs on a GitHub-hosted runner.
 
 on:
   schedule:

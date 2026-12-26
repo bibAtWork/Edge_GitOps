@@ -14,11 +14,11 @@ and [CA rotation guide](https://docs.siderolabs.com/talos/v1.14/security/ca-rota
 | Kubelet certificates | Cluster admin; ensure each node restarts within 365 days | Grafana `TalosKubeletRestartDue` warns after 330 days without a node reboot |
 | Talos and Kubernetes API root CAs | Cluster admin; review expiry annually and plan a coordinated rotation before the ten-year expiry or after compromise/revocation | Keep CA dates and the latest `secrets.yaml` in the offline admin inventory |
 
-The six-hour [cluster health workflow](../../.github/workflows/cluster-health.yml)
-checks the live `cattle-system/talos-credentials` certificate and warns below 30
-days (critical below 14). A failed workflow is not proof that the certificate
-was renewed. The Grafana restart alert reads `node_boot_time_seconds` for each
-node from node-exporter; it is a reminder, not an automatic reboot.
+The `talos-credential-check` CronJob in `cattle-system` reads the live
+`cattle-system/talos-credentials` certificate every six hours. The Grafana rule
+`TalosUpgradeCredentialExpiry` fires below 30 days, and when no value arrives.
+The Grafana restart alert reads `node_boot_time_seconds` for each node from
+node-exporter; it is a reminder, not an automatic reboot.
 
 ## Renew the upgrade controller credential
 
@@ -74,6 +74,14 @@ printing either credential, and rerun the certificate check:
 kubectl get secret talos-credentials -n cattle-system -o jsonpath='{.data.talosconfig}' \
   | base64 -d | cmp - "$NEW_CONFIG"
 python3 scripts/cluster-health.py --group certs --json
+```
+
+Run the in-cluster check once, so the alert sees the new date without waiting:
+
+```bash
+kubectl create job -n cattle-system --from=cronjob/talos-credential-check credential-check-now
+kubectl logs -n cattle-system job/credential-check-now
+kubectl delete job -n cattle-system credential-check-now
 ```
 
 Check that `talos/upgrade-credential` reports the new expiry, that the Secret

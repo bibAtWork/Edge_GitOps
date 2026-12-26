@@ -58,6 +58,57 @@ alerting:
             labels:
               severity: warning
             isPaused: false
+          # The certificate the upgrade Plans authenticate with. Pushed every 6
+          # hours by the talos-credential-check CronJob; no value for 13 hours
+          # means the job stopped working, which alerts as well.
+          - uid: talos-upgrade-credential-expiry
+            title: TalosUpgradeCredentialExpiry
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    (max(last_over_time(talos_upgrade_credential_expiry_timestamp_seconds[13h]))
+                    - time()) / 86400
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [30]
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: Alerting
+            execErrState: Error
+            for: 8h
+            annotations:
+              summary: >-
+                The Talos upgrade credential expires within 30 days, or its expiry is no longer reported
+              description: >-
+                The os:admin client certificate in cattle-system/talos-credentials is what every upgrade Plan authenticates with. Renew it as described in docs/runbooks/talos-pki-maintenance.md. With no value at all, check the talos-credential-check CronJob in cattle-system.
+            labels:
+              severity: critical
+            isPaused: false
           # kube_job_status_start_time/succeeded come from kube-state-
           # metrics, confirmed present for cattle-system Jobs by direct
           # query against vmsingle on 2026-09-04. `unless on(job_name)` on
