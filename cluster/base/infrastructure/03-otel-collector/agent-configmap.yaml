@@ -31,6 +31,26 @@ data:
             timestamp:
               parse_from: attributes.time
               layout: '%Y-%m-%dT%H:%M:%S.%LZ'
+          # Trivy's scan jobs print their report as base64 lines, about a third
+          # of all stored rows. The operator reads them from the pod, so a stored
+          # copy is never read. Their errors are plain text and are kept.
+          - type: filter
+            expr: >-
+              attributes.log != nil && attributes.stream == "stdout" &&
+              attributes["log.file.path"] matches "^/var/log/pods/trivy-system_scan-" &&
+              attributes.log matches "^[A-Za-z0-9+/]{40,}={0,2}$"
+          # Store each line once: its content as the message, without the
+          # runtime's time and stream prefix and without a second copy.
+          - type: move
+            if: 'attributes.log != nil && attributes.log != ""'
+            from: attributes.log
+            to: body
+          - type: remove
+            if: 'attributes.time != nil'
+            field: attributes.time
+          - type: remove
+            if: 'attributes.logtag != nil'
+            field: attributes.logtag
       filelog/audit:
         # /var/log/audit/kube/, not /var/log/kubernetes/audit/.
         #
