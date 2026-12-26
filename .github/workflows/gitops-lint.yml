@@ -139,6 +139,8 @@ jobs:
 
       - name: Verify rendered Reloader Deployment security and resources
         run: python3 scripts/ci/check_reloader_render.py
+      - name: Verify the workstation tools fit the cluster's version pins
+        run: python3 scripts/ci/version_pins.py tools
       - name: Verify Longhorn chart and image cohort
         run: python3 scripts/ci/check_longhorn_chart_images.py
       - name: Verify VictoriaMetrics operator CRD compatibility

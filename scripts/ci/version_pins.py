@@ -180,6 +180,40 @@ def cmd_talos_support():
     return 0 if ok else 1
 
 
+# ── tools ────────────────────────────────────────────────────────────────────
+#
+# The workstation binaries configure the cluster. talosctl was bumped to 1.15
+# while the cluster stayed on 1.14, so a rebuild would have generated a config
+# for a Kubernetes the node image does not support. talosctl stays on the
+# cluster's minor; kubectl follows Kubernetes' one-minor skew policy.
+
+TOOL_VARS = ROOT / "bootstrap/ansible/group_vars/all.yml"
+TOOLS = (("talosctl_version", "TALOS_VERSION", 0), ("kubectl_version", "KUBERNETES_VERSION", 1))
+
+
+def tool_skew(tool_vars, pins):
+    """-> error lines for group_vars text against versions.env values."""
+    errors = []
+    for tool, pin, skew in TOOLS:
+        found = re.search(rf'^{tool}:\s*"?v?(\d+)\.(\d+)\.\d+"?\s*$', tool_vars, re.M)
+        wanted = re.match(r"^v(\d+)\.(\d+)\.\d+$", pins.get(pin, ""))
+        if not found or not wanted:
+            errors.append(f"{tool} or {pin} is missing or not a plain X.Y.Z version")
+        elif found[1] != wanted[1] or abs(int(found[2]) - int(wanted[2])) > skew:
+            allowed = "the same minor" if not skew else f"within {skew} minor"
+            errors.append(f"{tool} {found[1]}.{found[2]} does not fit {pin} {pins[pin]}: it must be {allowed}")
+    return errors
+
+
+def cmd_tools():
+    errors = tool_skew(TOOL_VARS.read_text(encoding="utf-8"), read_versions_env())
+    for error in errors:
+        print(f"::error::{error}")
+    if not errors:
+        print("  ok    talosctl and kubectl fit the cluster's version pins")
+    return 1 if errors else 0
+
+
 def base_ref():
     base = os.environ.get("BASE_REF", "")
     return f"origin/{base}"
@@ -266,7 +300,7 @@ def cmd_downgrade():
 
 
 COMMANDS = {"release": cmd_release, "minor-step": cmd_minor_step, "downgrade": cmd_downgrade,
-            "talos-support": cmd_talos_support}
+            "talos-support": cmd_talos_support, "tools": cmd_tools}
 
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
