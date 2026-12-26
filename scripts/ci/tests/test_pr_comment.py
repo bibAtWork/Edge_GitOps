@@ -81,12 +81,14 @@ class MainTest(unittest.TestCase):
 
 
 class WorkflowTest(unittest.TestCase):
-    def test_the_gate_report_goes_through_the_script_from_the_scanned_base(self):
+    def test_the_gate_report_goes_through_the_script_from_the_base_branch(self):
         workflow = (ROOT / ".github/workflows/trivy-automerge.yml").read_text(encoding="utf-8")
         step = workflow.split("- name: Post image gate report", 1)[1].split("\n      - name:", 1)[0]
         # The checkout is the PR head, which may predate the script.
-        self.assertIn('git show "$BASE_SHA:scripts/ci/pr_comment.py"', step)
-        self.assertNotRegex(workflow, r"gh pr comment .*image-gate")
+        self.assertIn("python3 -I .gate/scripts/ci/automerge.py comment", step)
+        steps = (ROOT / "scripts/ci/automerge.py").read_text(encoding="utf-8")
+        self.assertIn('str(HERE / "pr_comment.py")', steps)
+        self.assertNotRegex(workflow + steps, r"gh pr comment .*image-gate")
 
     def test_the_report_always_starts_with_the_same_heading(self):
         source = (ROOT / "scripts/pr-image-gate.py").read_text(encoding="utf-8")
