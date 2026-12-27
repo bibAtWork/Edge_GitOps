@@ -29,7 +29,7 @@ images:
 - name: ghcr.io/bibatwork/real-estate-screener
   # One immutable image for web, collectors, all scheduled imports and their
   # migration init containers. Renovate tracks this Kustomize newTag.
-  newTag: v1.38.0@sha256:146d31818eac47a224650ff932e99db2aba7a238322527d924aff572e996309d
+  newTag: v1.38.1@sha256:8a84a54ec4382bc541805bdea6b7af487a294475d24bb87ee9a0033c6706adbd
 replacements:
 - source:
     kind: Deployment
