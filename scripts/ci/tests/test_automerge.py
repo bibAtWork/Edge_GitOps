@@ -1,4 +1,5 @@
 """Tests for the steps of the merge gate workflow (scripts/ci/automerge.py)."""
+import importlib.util
 import re
 import subprocess
 import sys
@@ -119,6 +120,24 @@ class WaitAndAttest(Base):
 
 
 class Workflow(unittest.TestCase):
+    def test_every_renovate_update_is_scanned_majors_included(self):
+        condition = WORKFLOW.split("\n  trivy-gate:", 1)[1].split("runs-on:", 1)[0]
+        # A filter on the PR's labels left major updates without any CVE report.
+        self.assertNotIn("github.event.pull_request.labels", condition)
+        lists = re.findall(r"fromJSON\('(\[[^\]]*\])'\)", WORKFLOW)
+        self.assertEqual(len(lists), 2)
+        for names in lists:
+            self.assertIn('"major-update"', names)
+
+    def test_a_scanned_major_is_still_never_approved(self):
+        spec = importlib.util.spec_from_file_location("pr_image_gate", ROOT / "scripts/pr-image-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        for labels in (["major-update"], []):
+            verdict = gate.evaluate({"pairs": []}, "trivy", "crane", labels)
+            self.assertFalse(verdict["merge"], labels)
+            self.assertFalse(verdict["security_clear"], labels)
+
     def test_no_logic_is_left_in_the_workflow(self):
         # Only the pinned tool downloads keep a block: Renovate reads their versions in place.
         for name, body in re.findall(r"- name: ([^\n]+)\n((?:(?!\n\s*- name:).)*)", WORKFLOW, re.S):

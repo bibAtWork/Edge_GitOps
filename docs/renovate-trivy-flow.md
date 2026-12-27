@@ -20,7 +20,8 @@ new Critical CVE and nobody proposed a fix" — change notifications and indepen
 ## 1. PR-time: the image gate
 
 `.github/workflows/trivy-automerge.yml` driving `scripts/pr-image-gate.py`, triggered on
-every Renovate PR carrying a `minor-update` or `security` label.
+every Renovate PR. Only one labelled `minor-update` or `security` can pass it; for a
+`major-update` it reports the findings for the person who decides.
 
 **The gate does not read the PR diff.** It resolves the complete set of image references at
 the base revision and at the head revision, and compares the two sets. A tag change, a
@@ -70,9 +71,7 @@ confirmation that both paths agree, not a hidden duplicate.
 
 ```mermaid
 flowchart TD
-    A["Renovate opens/updates a PR"] --> B{"minor-update or\nsecurity label?"}
-    B -- no --> Z["gate does not run\n(image majors never reach it)"]
-    B -- yes --> R["Resolve image sets at\nBASE and HEAD"]
+    A["Renovate opens/updates a PR"] --> R["Resolve image sets at\nBASE and HEAD"]
     R --> R1["plain manifests:\nimage: scalars"]
     R --> R2["HelmRelease:\nstatic + rendered + appVersion"]
     R1 --> P["changed references"]
@@ -91,7 +90,9 @@ flowchart TD
     H -- no --> J
     H -- yes --> CM{"chart major that\ncould not be rendered?"}
     CM -- yes --> J
-    CM -- no --> I["Auto-merge"]
+    CM -- no --> B{"minor-update or security label,\nand no major-update?"}
+    B -- no --> J
+    B -- yes --> I["Auto-merge"]
     I --> K{"result still\n≥ 7.0 CVSS?"}
     K -- yes --> L["Label cvss-high\n(#144)"]
     K -- no --> M["Merged clean"]

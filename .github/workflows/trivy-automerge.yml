@@ -40,7 +40,7 @@ concurrency:
   group: >-
     trivy-gate-${{ github.event.pull_request.number }}-${{
       ((github.event.action == 'labeled' &&
-        !contains(fromJSON('["minor-update","security","manual-review"]'), github.event.label.name)) ||
+        !contains(fromJSON('["minor-update","major-update","security","manual-review"]'), github.event.label.name)) ||
        (github.event.action == 'unlabeled' && github.event.label.name != 'manual-review'))
       && 'ignored' || 'active' }}
   cancel-in-progress: true
@@ -52,20 +52,18 @@ permissions:
 
 jobs:
   trivy-gate:
-    # Only run on Renovate PRs that touch minor/patch or security
-    # (vulnerability-alert) updates.
+    # Every Renovate PR gets the scan, a major update included: the person who has
+    # to decide it needs the findings most. What may merge is not decided here but
+    # by the gate's verdict, which never approves a major or an unlabelled update.
     #
-    # A label event runs only when it adds minor-update/security or removes
-    # manual-review. Opened and synchronize still run. The final clause decides
-    # eligibility from the PR's full label set, not from the changed label.
+    # A label event runs only when it adds a label the verdict reads or removes
+    # manual-review. Opened and synchronize always run.
     if: |
       github.actor == 'renovate[bot]' &&
       ((github.event.action != 'labeled' && github.event.action != 'unlabeled') ||
        (github.event.action == 'labeled' &&
-        contains(fromJSON('["minor-update","security","manual-review"]'), github.event.label.name)) ||
-       (github.event.action == 'unlabeled' && github.event.label.name == 'manual-review')) &&
-      (contains(github.event.pull_request.labels.*.name, 'minor-update') ||
-       contains(github.event.pull_request.labels.*.name, 'security'))
+        contains(fromJSON('["minor-update","major-update","security","manual-review"]'), github.event.label.name)) ||
+       (github.event.action == 'unlabeled' && github.event.label.name == 'manual-review'))
     runs-on: ubuntu-latest
     outputs:
       approved: ${{ steps.decision.outputs.should_merge }}
