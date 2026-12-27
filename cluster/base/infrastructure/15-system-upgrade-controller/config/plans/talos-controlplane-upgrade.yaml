@@ -69,8 +69,8 @@ spec:
   #
   # Sunday midday, because it is a cadence that misses every backup job. The
   # recovery system's schedules (ADR-012) cluster in the small hours --
-  # recovery points 01:00, promotion 03:00, retention 04:00 and, on Sundays,
-  # AWS retention 04:30 -- plus the reconciler at :30 every hour, which submits
+  # recovery points 01:00, promotion 03:00, retention 04:00 and AWS retention
+  # 04:30 -- plus the reconciler at :30 every hour, which submits
   # work only when a point is missing. No backup work is scheduled between
   # 05:00 and 01:00, so anywhere in that gap works; 12:00 is chosen within it
   # rather than the evening end, so the whole Sunday maintenance sequence

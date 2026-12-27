@@ -90,7 +90,7 @@ flowchart LR
 | 01:00 daily | recovery points, one Workflow per application |
 | 03:00 daily | promotion to AWS |
 | 04:00 daily | local retention: 7 daily, 3 weekly, 3 monthly |
-| 04:30 Sundays | AWS retention: 1 weekly, 3 monthly |
+| 04:30 daily | AWS retention: 1 weekly, 3 monthly, at most 2 removals per dataset and run |
 | :30 hourly | the reconciler, which submits a recovery point or a promotion only when a guarantee is missed |
 | 11:00 Sundays | the pre-upgrade gate, which authorises that day's Talos and Kubernetes upgrades only if every application has a restore-tested point with a verified AWS copy |
 | 05:00 Mondays / Wednesdays / Saturdays | Keycloak AWS, Keycloak PITR, and Immich AWS restore drills; each critical recovery route is exercised every 7 days |
