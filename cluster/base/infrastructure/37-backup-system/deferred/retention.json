@@ -2,12 +2,12 @@
   "$schema": "./retention.schema.json",
   "local": {
     "daily": 7,
-    "weekly": 3,
-    "monthly": 3
+    "weekly": 5,
+    "monthly": 7
   },
   "remote": {
-    "daily": 0,
-    "weekly": 1,
+    "daily": 7,
+    "weekly": 3,
     "monthly": 3,
     "readBackOldSnapshots": true
   }
