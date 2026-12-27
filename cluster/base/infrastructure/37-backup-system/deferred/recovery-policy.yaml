@@ -135,10 +135,14 @@ data:
     # every staged batch independently.
     forget-max          12
     forget-plan-max     24
-    # Dec 18 AWS dry run found up to 26 candidates after missed Sundays.
-    # Allow two daily promotions through Sunday. Only the plan count changes.
-    aws-catchup-plan-max 28
-    aws-catchup-until    20261220
+    # AWS thins daily. Two removals per dataset release about 1 GiB at most
+    # (measured 2026-12-27), under forget-loss-floor, so the backlog drains by
+    # one snapshot a day without weakening the byte limit.
+    aws-forget-max      2
+    # 2026-12-27: up to 27 candidates left after refused weekly runs. Only the
+    # plan count changes, until the backlog is below forget-plan-max.
+    aws-catchup-plan-max 30
+    aws-catchup-until    20270103
     forget-loss-percent 20
     forget-loss-floor   1GiB
 
