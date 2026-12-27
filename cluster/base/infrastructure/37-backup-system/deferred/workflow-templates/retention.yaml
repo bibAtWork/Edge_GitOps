@@ -1,6 +1,5 @@
-# Retention (ADR-012): thin each repository to its profile's schedule -- local
-# 7 daily / 3 weekly / 3 monthly, AWS 1 weekly / 3 monthly -- without letting a
-# mistake thin it further.
+# Retention (ADR-012): thin each repository to the daily, weekly and monthly
+# counts in retention.json, without letting a mistake thin it further.
 #
 #   newest   per dataset of the policy: its newest snapshot in this repository,
 #            and the recovery point that made it
@@ -50,8 +49,12 @@ spec:
     - name: tmp
       emptyDir: {}
     - name: policy
-      configMap:
-        name: recovery-policy
+      projected:
+        sources:
+          - configMap:
+              name: recovery-policy
+          - configMap:
+              name: retention-config
   templates:
     - name: main
       steps:
@@ -104,20 +107,28 @@ spec:
             set -eu
             REPO="{{workflow.parameters.repository}}"
             if [ "$REPO" = aws ]; then
-              export RESTIC_REPOSITORY="$RESTIC_REPOSITORY_AWS"; R="restic"; COL=7
+              export RESTIC_REPOSITORY="$RESTIC_REPOSITORY_AWS"; R="restic"; KEY=remote
             else
-              R="restic -o s3.bucket-lookup=path -o s3.region=us-east-1"; COL=6
+              R="restic -o s3.bucket-lookup=path -o s3.region=us-east-1"; KEY=local
             fi
             mkdir -p /tmp/out
             for T in profiles applications datasets; do sed 's/#.*//' "/policy/$T" > "/tmp/$T"; done
-            # datasets -> application -> profile: its schedule for this
-            # repository (local or remote column) and its offsite RPO.
-            awk -v col="$COL" '
-              FILENAME == "/tmp/profiles" && NF == 7 { keep[$1] = $col; off[$1] = $5; next }
+            # "daily/weekly/monthly" for this repository. Anything but whole
+            # numbers, with a week and a month, stops the run: a typo must never
+            # be read as "keep less".
+            KEEPS="$(jq -er --arg k "$KEY" '.[$k]
+              | select([.daily, .weekly, .monthly] | all(type == "number" and . >= 0 and . == floor))
+              | select(.weekly >= 1 and .monthly >= 1)
+              | "\(.daily)/\(.weekly)/\(.monthly)"' /policy/retention.json)" \
+              || { echo "retention.json has no usable counts for $KEY; refusing to plan retention"; exit 1; }
+            # datasets -> application -> profile: whether it is backed up at all
+            # (a profile with an RPO) and its offsite RPO.
+            awk -v keeps="$KEEPS" '
+              FILENAME == "/tmp/profiles" && NF == 5 { rpo[$1] = $2; off[$1] = $5; next }
               FILENAME == "/tmp/applications" && NF == 3 { prof[$1] = $3; next }
               FILENAME == "/tmp/datasets" && NF == 5 {
-                p = prof[$2]; if (p == "" || keep[p] == "" || keep[p] == "-") next
-                o = off[p]; sub(/h$/, "", o); print $1, $2, keep[p], o }
+                p = prof[$2]; if (p == "" || rpo[p] !~ /h$/) next
+                o = off[p]; sub(/h$/, "", o); print $1, $2, keeps, o }
             ' /tmp/profiles /tmp/applications /tmp/datasets > /tmp/plan
             : > /tmp/out/datasets
             while read -r DS APP KEEP OFF; do
@@ -324,10 +335,9 @@ spec:
             for L in $(echo "{{inputs.parameters.eligible}}" | tr ';' ' '); do
               OLD="$IFS"; IFS=,; set -- $L; IFS="$OLD"
               DS="$1"; APP="$2"; KEEP="$3"; ID="$5"
-              # "7/3/3" is daily/weekly/monthly, "1/3" weekly/monthly.
+              # "7/3/3" is daily/weekly/monthly.
               set -- $(echo "$KEEP" | tr '/' ' ')
               if [ $# -eq 3 ]; then F="--keep-daily $1 --keep-weekly $2 --keep-monthly $3"
-              elif [ $# -eq 2 ]; then F="--keep-weekly $1 --keep-monthly $2"
               else echo "$DS: cannot read the schedule '$KEEP'"; exit 1; fi
               # shellcheck disable=SC2086
               $R forget --dry-run --json --host "$DS" --group-by host $F > /tmp/f.json
@@ -409,11 +419,9 @@ spec:
             # silently to a check this narrow. On the LOCAL repository only,
             # read one week's worth of that too, a rotating 1/7 slice per day
             # so the whole repository is read back once a week, at zero AWS
-            # cost -- this repository is free to read from. Not applied to
-            # the AWS repository: retention there runs once a week already
-            # (Sundays only), so $(date +%u) would always resolve to the
-            # same slice rather than rotating, and every read of it is a
-            # real transfer cost.
+            # cost -- this repository is free to read from. Reading AWS costs
+            # transfer, so it is an option (remote.readBackOldSnapshots): 1/28
+            # per day, the whole repository once in four weeks.
             #
             # Deliberately OUTSIDE the `-s /tmp/remove` block above: this
             # check verifies the repository, not the plan just applied to
@@ -427,6 +435,8 @@ spec:
             # re-check either.
             if [ "$REPO" = local ]; then
               $R check --read-data-subset="$(date +%u)/7"
+            elif [ "$(jq -r '.remote.readBackOldSnapshots' /policy/retention.json)" = true ]; then
+              $R check --read-data-subset="$(( $(date -u +%s) / 86400 % 28 + 1 ))/28"
             else
               $R check
             fi
