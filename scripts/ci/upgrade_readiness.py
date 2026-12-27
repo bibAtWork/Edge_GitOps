@@ -34,6 +34,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cve_findings  # noqa: E402
 from check_upgrade_major import VERSIONS, version  # noqa: E402
 from common import ROOT, fetch, git_show, github_headers  # noqa: E402
 
@@ -129,7 +130,13 @@ def scan_sbom(release, trivy, fetch_fn=fetch):
             result = subprocess.run([trivy, "sbom", "--format", "json", "--severity", "CRITICAL,HIGH",
                                      "--list-all-pkgs", "--quiet", str(sbom)],
                                     capture_output=True, text=True, encoding="utf-8", timeout=600)
-            return sbom_score(json.loads(result.stdout)) if result.returncode == 0 else None
+            if result.returncode != 0:
+                return None
+            found = json.loads(result.stdout)
+            score = sbom_score(found)
+            if score is not None:
+                cve_findings.SEEN[SBOM.format(tag=release)] = cve_findings.from_trivy(found)
+            return score
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return None
 
@@ -147,16 +154,27 @@ def affects(release, vulnerable_range):
     return False
 
 
-def advisory_score(release, advisories):
-    scores = [0.0]
+def affecting(release, advisories):
+    """(advisory, severity) for every HIGH or CRITICAL advisory that names this release."""
     for advisory in advisories:
         severity = (advisory.get("severity") or "").lower()
         if severity not in SEVERITY_SCORE:
             continue
         if any(affects(release, entry.get("vulnerable_version_range") or "")
                for entry in advisory.get("vulnerabilities") or []):
-            scores.append(float((advisory.get("cvss") or {}).get("score") or SEVERITY_SCORE[severity]))
-    return max(scores)
+            yield advisory, severity
+
+
+def advisory_score(release, advisories):
+    return max([0.0] + [float((advisory.get("cvss") or {}).get("score") or SEVERITY_SCORE[severity])
+                        for advisory, severity in affecting(release, advisories)])
+
+
+def advisory_findings(release, advisories):
+    found = {}
+    for advisory, severity in affecting(release, advisories):
+        cve_findings.add(found, advisory.get("cve_id") or advisory.get("ghsa_id"), severity)
+    return found
 
 
 def talos_score(release, sbom_scan, advisories):
@@ -178,6 +196,22 @@ def score_or_unknown(score_of, key, release):
         return score_of(key, release)
     except (ValueError, KeyError, OSError):
         return None
+
+
+def release_findings(key, release):
+    """What the scans behind this release's score found; None when one is missing."""
+    if key == "KUBERNETES_VERSION":
+        return cve_findings.union(*(cve_findings.SEEN.get(f"{repository}:{release}")
+                                    for repository in KUBERNETES_IMAGES))
+    return cve_findings.union(cve_findings.SEEN.get(SBOM.format(tag=release)),
+                              cve_findings.SEEN.get(f"{ADVISORIES}#{release}"))
+
+
+def changes(rows):
+    """(label, comparison) for every pin the update moves."""
+    return [(f"`{key}` `{old}` → `{new}`",
+             cve_findings.compare(release_findings(key, old), release_findings(key, new)))
+            for key, old, new, *_ in rows]
 
 
 def evaluate(before, after, age_of, score_of):
@@ -226,7 +260,10 @@ def main():
     def score_of(key, release):
         if key == "KUBERNETES_VERSION":
             return kubernetes_score(release, lambda image: scan(image, args.trivy))
-        return talos_score(release, lambda item: scan_sbom(item, args.trivy), fetch_advisories())
+        advisories = fetch_advisories()
+        if advisories is not None:
+            cve_findings.SEEN[f"{ADVISORIES}#{release}"] = advisory_findings(release, advisories)
+        return talos_score(release, lambda item: scan_sbom(item, args.trivy), advisories)
 
     try:
         lines, ready, rows = evaluate(before, after, lambda key, new: minor_line_age(key, new, now), score_of)
@@ -234,7 +271,8 @@ def main():
         lines, ready, rows = [f"held: {error}"], False, []
     print("\n".join(lines))
     if target := os.environ.get("UPGRADE_REPORT"):
-        section = report(rows) if ready or rows else "\n" + "\n".join(lines) + "\n"
+        section = (report(rows) + cve_findings.section(changes(rows)) if ready or rows
+                   else "\n" + "\n".join(lines) + "\n")
         with Path(target).open("a", encoding="utf-8") as handle:
             handle.write(section)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

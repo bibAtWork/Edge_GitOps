@@ -177,6 +177,7 @@ class Report(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(text.startswith("## heading\n"))
         self.assertIn("| `KUBERNETES_VERSION` | `v1.37.4` | 9.8 | |", text)
+        self.assertIn("### Findings fixed and introduced", text)
         self.assertIn("| | `v1.38.0` | **9.8** | ❌ the minor line is 9 of 30 days old", text)
 
     def test_a_patch_shows_its_scores_too(self):

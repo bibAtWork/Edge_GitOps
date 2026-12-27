@@ -100,7 +100,9 @@ flowchart TD
 
 The gate posts one comment per PR, after all of its checks: the image findings, the scores
 of any Talos or Kubernetes pin the PR moves (patch releases included), and what the gate as
-a whole decided.
+a whole decided. For both it also lists which CRITICAL and HIGH findings the update fixes
+and introduces (`scripts/ci/cve_findings.py`), because the highest score stays the same while
+one severe finding remains. No decision reads that list.
 
 **Rules, precisely:**
 
