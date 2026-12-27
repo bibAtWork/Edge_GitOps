@@ -174,14 +174,6 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .gate/scripts/ci/automerge.py chart-review
 
-      # One comment per PR, rewritten on each run. Every Renovate rebase reruns the gate, and
-      # posting anew left up to dozens of identical reports on one PR.
-      - name: Post image gate report
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: python3 -I .gate/scripts/ci/automerge.py comment
-
       # ── Label auto-merges that still land on a HIGH/CRITICAL image ───────────
       # Chosen policy (the still_high flag in pr-image-gate.py): keep
       # auto-merging when 3c passes even if the result is still HIGH/CRITICAL —
@@ -195,8 +187,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: python3 -I .gate/scripts/ci/automerge.py label-high
 
-      # ── Auto-merge if the gate raised no blocker ─────────────────────────────
+      # ── The checks that can still hold it ───────────────────────────────────
       - name: Check the upgrade version policy
+        id: policy
         if: steps.decision.outputs.should_merge == 'true'
         env:
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
@@ -204,12 +197,28 @@ jobs:
 
       # A new Talos or Kubernetes minor waits until it has matured or scores lower
       # than the pinned release. upgrade-readiness.yml runs this gate again daily.
-      - name: Hold a young Talos or Kubernetes minor
-        if: steps.decision.outputs.should_merge == 'true'
+      # It also runs for a held update: its scores are the CVE findings for the pins.
+      - name: Score the Talos and Kubernetes pins, hold a young minor
+        id: readiness
+        if: ${{ !cancelled() && steps.decision.outcome == 'success' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SCANNED_BASE: ${{ steps.decision.outputs.scanned_base }}
+          UPGRADE_REPORT: /tmp/image-gate.md
         run: python3 scripts/ci/upgrade_readiness.py --base "$SCANNED_BASE"
+
+      # One comment per PR, rewritten on each run. Every Renovate rebase reruns the gate, and
+      # posting anew left up to dozens of identical reports on one PR.
+      # Posted after every check above, and also when one of them held the update.
+      - name: Post image gate report
+        if: ${{ !cancelled() && steps.decision.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHOULD_MERGE: ${{ steps.decision.outputs.should_merge }}
+          POLICY_OUTCOME: ${{ steps.policy.outcome }}
+          READINESS_OUTCOME: ${{ steps.readiness.outcome }}
+        run: python3 -I .gate/scripts/ci/automerge.py comment
 
   merge:
     name: Verify Renovate update for merge
