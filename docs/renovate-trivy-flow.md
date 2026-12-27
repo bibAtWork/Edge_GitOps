@@ -98,6 +98,10 @@ flowchart TD
     K -- no --> M["Merged clean"]
 ```
 
+The gate posts one comment per PR, after all of its checks: the image findings, the scores
+of any Talos or Kubernetes pin the PR moves (patch releases included), and what the gate as
+a whole decided.
+
 **Rules, precisely:**
 
 - **3a** — minor/patch image bump (never auto-merges an image major)

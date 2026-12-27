@@ -1,8 +1,13 @@
+import contextlib
 import datetime as dt
+import io
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import upgrade_readiness as readiness  # noqa: E402
@@ -104,26 +109,80 @@ class Evaluate(unittest.TestCase):
     AFTER = pins(talos="v1.15.0", kubernetes="v1.38.0")
 
     def test_one_held_pin_holds_the_update(self):
-        lines, ready = readiness.evaluate(pins(), self.AFTER,
-                                          lambda key, new: 40 if key == "KUBERNETES_VERSION" else 2,
-                                          lambda key, release: 7.5)
+        lines, ready, rows = readiness.evaluate(pins(), self.AFTER,
+                                                lambda key, new: 40 if key == "KUBERNETES_VERSION" else 2,
+                                                lambda key, release: 7.5)
         self.assertFalse(ready)
         self.assertIn("held: TALOS_VERSION", lines[0])
         self.assertIn("ready: KUBERNETES_VERSION", lines[1])
 
-    def test_a_mature_line_is_not_scanned(self):
-        def scan(key, release):
-            raise AssertionError("scanned")
-
-        self.assertTrue(readiness.evaluate(pins(), self.AFTER, lambda key, new: 31, scan)[1])
+    def test_a_mature_line_is_scored_and_passes_whatever_is_found(self):
+        lines, ready, rows = readiness.evaluate(pins(), self.AFTER, lambda key, new: 31,
+                                                lambda key, release: 9.9)
+        self.assertTrue(ready)
+        self.assertEqual([row[3:5] for row in rows], [(9.9, 9.9), (9.9, 9.9)])
 
     def test_the_pinned_release_is_compared_with_the_proposed_one(self):
         scores = {"v1.14.8": 9.8, "v1.15.0": 7.5}
         self.assertTrue(readiness.evaluate(pins(), pins(talos="v1.15.0"), lambda key, new: 1,
                                            lambda key, release: scores[release])[1])
 
-    def test_an_update_without_a_new_minor_passes(self):
-        self.assertTrue(readiness.evaluate(pins(), pins(talos="v1.14.9"), None, None)[1])
+    def test_a_patch_passes_at_once_and_is_still_scored(self):
+        lines, ready, rows = readiness.evaluate(pins(), pins(talos="v1.14.9"), None, lambda key, release: 7.5)
+        self.assertTrue(ready)
+        self.assertEqual([row[:5] for row in rows], [("TALOS_VERSION", "v1.14.8", "v1.14.9", 7.5, 7.5)])
+
+    def test_a_failing_scan_does_not_hold_a_patch(self):
+        def scan(key, release):
+            raise OSError("network")
+
+        lines, ready, rows = readiness.evaluate(pins(), pins(talos="v1.14.9"), None, scan)
+        self.assertTrue(ready)
+        self.assertEqual(rows[0][3:5], (None, None))
+
+    def test_a_failing_scan_holds_a_young_minor(self):
+        def scan(key, release):
+            raise OSError("network")
+
+        self.assertFalse(readiness.evaluate(pins(), pins(talos="v1.15.0"), lambda key, new: 1, scan)[1])
+
+    def test_an_update_that_moves_no_pin_has_no_section(self):
+        lines, ready, rows = readiness.evaluate(pins(), pins(), None, None)
+        self.assertTrue(ready)
+        self.assertEqual(readiness.report(rows), "")
+
+
+class Report(unittest.TestCase):
+    """The findings used to stay in the job log, and the pull request showed none."""
+
+    def run_main(self, after):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / readiness.VERSIONS).parent.mkdir(parents=True)
+            (root / readiness.VERSIONS).write_text(after, encoding="utf-8")
+            target = root / "report.md"
+            target.write_text("## heading\n", encoding="utf-8")
+            with mock.patch.multiple(readiness, ROOT=root, git_show=lambda ref, path: pins(),
+                                     scan_image_score=lambda: lambda image, trivy: 9.8,
+                                     minor_line_age=lambda key, new, now: 9), \
+                    mock.patch.dict(os.environ, {"UPGRADE_REPORT": str(target)}, clear=False), \
+                    mock.patch.object(sys, "argv", ["upgrade_readiness.py", "--base", "b"]), \
+                    mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = readiness.main()
+            return code, target.read_text(encoding="utf-8")
+
+    def test_a_held_minor_shows_both_scores_on_the_pull_request(self):
+        code, text = self.run_main(pins(kubernetes="v1.38.0"))
+        self.assertEqual(code, 1)
+        self.assertTrue(text.startswith("## heading\n"))
+        self.assertIn("| `KUBERNETES_VERSION` | `v1.37.4` | 9.8 | |", text)
+        self.assertIn("| | `v1.38.0` | **9.8** | ❌ the minor line is 9 of 30 days old", text)
+
+    def test_a_patch_shows_its_scores_too(self):
+        code, text = self.run_main(pins(kubernetes="v1.37.5"))
+        self.assertEqual(code, 0)
+        self.assertIn("| | `v1.37.5` | **9.8** | ✅ no new minor line |", text)
 
 
 class Recheck(unittest.TestCase):

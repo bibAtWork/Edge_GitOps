@@ -60,9 +60,30 @@ def chart_review(env, run=run):
         sys.exit(result.returncode)
 
 
-def comment(env, run=run):
+def result_section(should_merge, policy, readiness):
+    """What the gate job as a whole decided. The image check is only the first of
+    its checks, so its own verdict must not read as the decision."""
+    reasons = []
+    if should_merge != "true":
+        reasons.append("the image check does not approve it")
+    if policy == "failure":
+        reasons.append("the upgrade version policy refuses it (see the job log)")
+    if readiness == "failure":
+        reasons.append("the new Talos or Kubernetes minor is not ready yet; it is evaluated again daily")
+    if not reasons:
+        if policy == "success" and readiness == "success":
+            return "### ✅ Passed the gate"
+        reasons.append("a check of the gate did not finish (see the job log)")
+    return "\n".join(["### ⏸️ Held by the gate", *(f"- {reason}" for reason in reasons)])
+
+
+def comment(env, run=run, report=REPORT):
+    if "SHOULD_MERGE" in env:
+        with open(report, "a", encoding="utf-8") as handle:
+            handle.write("\n\n" + result_section(env["SHOULD_MERGE"], env.get("POLICY_OUTCOME"),
+                                                  env.get("READINESS_OUTCOME")) + "\n")
     run(["python3", "-I", str(HERE / "pr_comment.py"), "--repo", env["GITHUB_REPOSITORY"],
-         "--pr", env["PR"], "--body-file", REPORT])
+         "--pr", env["PR"], "--body-file", report])
 
 
 def label_high(env, run=run):

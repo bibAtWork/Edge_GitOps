@@ -119,7 +119,47 @@ class WaitAndAttest(Base):
         self.assertEqual(runner.commands[0][runner.commands[0].index("--match-head-commit") + 1], "h" * 40)
 
 
+class Result(unittest.TestCase):
+    def test_passed_only_when_every_check_passed(self):
+        self.assertIn("Passed", automerge.result_section("true", "success", "success"))
+
+    def test_each_holding_check_is_named(self):
+        for arguments, word in ((("false", "skipped", "success"), "image check"),
+                                (("true", "failure", "success"), "version policy"),
+                                (("true", "success", "failure"), "not ready yet")):
+            section = automerge.result_section(*arguments)
+            self.assertIn("Held", section, arguments)
+            self.assertIn(word, section, arguments)
+            self.assertNotIn("Passed", section, arguments)
+
+    def test_a_check_that_never_ran_is_not_a_pass(self):
+        for arguments in (("true", "success", "skipped"), ("true", "skipped", "success"), ("true", None, None)):
+            self.assertIn("Held", automerge.result_section(*arguments), arguments)
+
+    def test_the_result_ends_the_posted_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report.md"
+            report.write_text("## heading\n", encoding="utf-8")
+            runner = Runner()
+            env = {"GITHUB_REPOSITORY": "o/r", "PR": "5", "SHOULD_MERGE": "true",
+                   "POLICY_OUTCOME": "success", "READINESS_OUTCOME": "failure"}
+            automerge.comment(env, run=runner, report=str(report))
+            self.assertIn("Held by the gate", report.read_text(encoding="utf-8"))
+            self.assertEqual(runner.commands[0][-1], str(report))
+
+
 class Workflow(unittest.TestCase):
+    def test_the_report_is_posted_after_every_check_and_when_one_holds(self):
+        gate_job = WORKFLOW.split("\n  trivy-gate:", 1)[1].split("\n  merge:", 1)[0]
+        post = gate_job.index("- name: Post image gate report")
+        for step in ("id: decision", "id: policy", "id: readiness"):
+            self.assertLess(gate_job.index(step), post, step)
+        self.assertIn("!cancelled()", gate_job[post:])
+        for name in ("steps.policy.outcome", "steps.readiness.outcome", "steps.decision.outputs.should_merge"):
+            self.assertIn(name, gate_job[post:])
+        # The scores are appended to the file the report is posted from.
+        self.assertIn(f"UPGRADE_REPORT: {automerge.REPORT}", gate_job)
+
     def test_every_renovate_update_is_scanned_majors_included(self):
         condition = WORKFLOW.split("\n  trivy-gate:", 1)[1].split("runs-on:", 1)[0]
         # A filter on the PR's labels left major updates without any CVE report.

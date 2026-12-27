@@ -5,6 +5,10 @@ An update that moves TALOS_VERSION or KUBERNETES_VERSION to a new minor passes w
 that minor line is MATURITY_DAYS old, or when the proposed release has a lower CVE
 score than the pinned one. Patch releases pass at once.
 
+Every pin an update moves is scored, patches and mature lines included: the image
+gate does not read the version pins, so these scores are the only CVE findings the
+person looking at the pull request gets. They go into UPGRADE_REPORT when it is set.
+
 The age counts from the line's first release, x.y.0: counting from the proposed
 patch would start over with every patch, and a line that patches more often than
 that would never pass.
@@ -46,16 +50,25 @@ def tag(parts):
     return "v" + ".".join(str(part) for part in parts)
 
 
-def new_minors(before, after):
-    """(key, old tag, new tag) for every pin that moves to a later minor line."""
+def moved_pins(before, after):
+    """(key, old tag, new tag) for every pin the update changes."""
     moved = []
     for key in RELEASES:
         old, new = version(before, key), version(after, key)
         if old is None or new is None:
             raise ValueError(f"{key} is missing or not a plain version")
-        if new[:2] > old[:2]:
+        if new != old:
             moved.append((key, tag(old), tag(new)))
     return moved
+
+
+def minor_line(release):
+    return tuple(int(part) for part in release[1:].split(".")[:2])
+
+
+def new_minors(before, after):
+    """(key, old tag, new tag) for every pin that moves to a later minor line."""
+    return [(key, old, new) for key, old, new in moved_pins(before, after) if minor_line(new) > minor_line(old)]
 
 
 def minor_line_age(key, proposed, now, fetch_fn=fetch):
@@ -159,16 +172,41 @@ def fetch_advisories(fetch_fn=fetch):
     return advisories if advisories else None
 
 
+def score_or_unknown(score_of, key, release):
+    """A lookup that fails leaves no score; it must not hold a patch or a mature line."""
+    try:
+        return score_of(key, release)
+    except (ValueError, KeyError, OSError):
+        return None
+
+
 def evaluate(before, after, age_of, score_of):
-    """-> (lines, ready) for every new minor in the update."""
-    lines, ready = [], True
-    for key, old, new in new_minors(before, after):
-        age = age_of(key, new)
-        current, candidate = (None, None) if age >= MATURITY_DAYS else (score_of(key, old), score_of(key, new))
-        passed, reason = decide(age, current, candidate)
+    """-> (lines, ready, rows) for every pin the update moves."""
+    lines, rows, ready = [], [], True
+    minors = {key for key, _, _ in new_minors(before, after)}
+    for key, old, new in moved_pins(before, after):
+        current, candidate = score_or_unknown(score_of, key, old), score_or_unknown(score_of, key, new)
+        if key in minors:
+            passed, reason = decide(age_of(key, new), current, candidate)
+        else:
+            passed, reason = True, "no new minor line"
         ready = ready and passed
         lines.append(f"{'ready' if passed else 'held'}: {key} {old} -> {new}: {reason}")
-    return lines or ["ready: no new Talos or Kubernetes minor in this update"], ready
+        rows.append((key, old, new, current, candidate, passed, reason))
+    return lines or ["ready: no Talos or Kubernetes pin moves in this update"], ready, rows
+
+
+def report(rows):
+    """The scores as a section of the gate's comment; empty when no pin moves."""
+    if not rows:
+        return ""
+    out = ["", "### Talos and Kubernetes", "",
+           "| Pin | Version | Max CVSS (CRITICAL+HIGH) | |", "|---|---|---|---|"]
+    for key, old, new, current, candidate, passed, reason in rows:
+        shown = ["not established" if score is None else str(score) for score in (current, candidate)]
+        out.append(f"| `{key}` | `{old}` | {shown[0]} | |")
+        out.append(f"| | `{new}` | **{shown[1]}** | {'✅' if passed else '❌'} {reason} |")
+    return "\n".join(out) + "\n"
 
 
 def main():
@@ -177,7 +215,11 @@ def main():
     parser.add_argument("--trivy", default="trivy")
     args = parser.parse_args()
     before = git_show(args.base, VERSIONS)
-    after = (ROOT / VERSIONS).read_text(encoding="utf-8")
+    pins = ROOT / VERSIONS
+    if before is None and not pins.exists():
+        print("ready: neither revision pins Talos or Kubernetes")
+        return 0
+    after = pins.read_text(encoding="utf-8")
     scan = scan_image_score()
     now = dt.datetime.now(dt.timezone.utc)
 
@@ -187,10 +229,14 @@ def main():
         return talos_score(release, lambda item: scan_sbom(item, args.trivy), fetch_advisories())
 
     try:
-        lines, ready = evaluate(before, after, lambda key, new: minor_line_age(key, new, now), score_of)
+        lines, ready, rows = evaluate(before, after, lambda key, new: minor_line_age(key, new, now), score_of)
     except (ValueError, KeyError) as error:
-        lines, ready = [f"held: {error}"], False
+        lines, ready, rows = [f"held: {error}"], False, []
     print("\n".join(lines))
+    if target := os.environ.get("UPGRADE_REPORT"):
+        section = report(rows) if ready or rows else "\n" + "\n".join(lines) + "\n"
+        with Path(target).open("a", encoding="utf-8") as handle:
+            handle.write(section)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         Path(summary).open("a", encoding="utf-8").write("\n".join(f"- {line}" for line in lines) + "\n")
     if not ready:

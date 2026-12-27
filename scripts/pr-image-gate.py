@@ -677,8 +677,8 @@ def markdown(result: Dict[str, Any], verdict: Dict[str, Any]) -> str:
         out.append("### ⏸️ Manual review required")
         out += [f"- {b}" for b in verdict["blockers"]]
     elif verdict["merge"]:
-        out.append("### ⚠️ Auto-merging — still HIGH/CRITICAL CVSS (no clean version available yet)"
-                   if verdict["still_high"] else "### ✅ Auto-merging")
+        out.append("### ⚠️ No image blocker — still HIGH/CRITICAL CVSS (no clean version available yet)"
+                   if verdict["still_high"] else "### ✅ No image blocker")
     else:
         out.append("### ⏸️ Not auto-merged (no minor-update/security label)")
     return "\n".join(out)
