@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "How many backup states each repository keeps",
+  "description": "One state is one restorable snapshot per dataset. A state can satisfy several rules at once. Lowering a number deletes states on the next retention run.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["local", "remote"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "local": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily", "weekly", "monthly"],
+      "properties": {
+        "daily": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Newest state of each of the last N days that have one. 0 keeps no daily states." },
+        "weekly": { "type": "integer", "minimum": 1, "maximum": 53, "description": "Newest state of each of the last N weeks. The current week counts, so 1 adds nothing to the daily states." },
+        "monthly": { "type": "integer", "minimum": 1, "maximum": 60, "description": "Newest state of each of the last N months. The current month counts, so 1 adds nothing to the daily states." }
+      }
+    },
+    "remote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daily", "weekly", "monthly", "readBackOldSnapshots"],
+      "properties": {
+        "daily": { "type": "integer", "minimum": 0, "maximum": 31, "description": "Newest state of each of the last N days that have one. 0 keeps no daily states." },
+        "weekly": { "type": "integer", "minimum": 1, "maximum": 53, "description": "Newest state of each of the last N weeks. The current week counts, so 1 adds nothing to the daily states." },
+        "monthly": { "type": "integer", "minimum": 1, "maximum": 60, "description": "Newest state of each of the last N months. The current month counts, so 1 adds nothing to the daily states." },
+        "readBackOldSnapshots": { "type": "boolean", "description": "Download and verify 1/28 of the remote repository on each daily run, so all of it is read every four weeks." }
+      }
+    }
+  }
+}

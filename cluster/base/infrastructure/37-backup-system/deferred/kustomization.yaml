@@ -25,3 +25,12 @@ resources:
   - cronworkflows.yaml
   - recovery-policy.yaml
   - cao-recovery-evidence.yaml
+# How many states each repository keeps; scripts/ci/retention_config.py checks it
+# against retention.schema.json. A stable name: WorkflowTemplates refer to it.
+configMapGenerator:
+  - name: retention-config
+    namespace: backup-system
+    files:
+      - retention.json
+    options:
+      disableNameSuffixHash: true

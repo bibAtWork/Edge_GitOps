@@ -82,7 +82,7 @@ spec:
             WAIT=$(( {{workflow.parameters.promote-after-hours}} * 3600 ))
             for T in profiles applications; do sed 's/#.*//' "/policy/$T" > "/tmp/$T"; done
             # application RPO-in-hours, for applications whose profile has one
-            awk 'FILENAME == "/tmp/profiles" && NF == 7 { r[$1] = $2; next }
+            awk 'FILENAME == "/tmp/profiles" && NF == 5 { r[$1] = $2; next }
                  FILENAME == "/tmp/applications" && NF == 3 && r[$3] ~ /^[0-9]+h$/ { v = r[$3]; sub(/h$/, "", v); print $1, v }' \
               /tmp/profiles /tmp/applications > /tmp/apps
             while read -r APP RPO; do
