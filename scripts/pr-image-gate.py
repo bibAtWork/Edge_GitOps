@@ -57,6 +57,9 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+import cve_findings  # noqa: E402
+
 
 # ── Which pin tracks the chart's appVersion ─────────────────────────────────────
 #
@@ -494,6 +497,7 @@ def scan_image(image: str, trivy: str) -> Optional[float]:
         data = json.loads(r.stdout)
     except Exception:
         return None
+    cve_findings.SEEN[image] = cve_findings.from_trivy(data)
     scores = [
         src.get("V3Score") or src.get("V2Score") or 0
         for res in (data.get("Results") or [])
@@ -644,6 +648,11 @@ def evaluate(result: Dict[str, Any], trivy: str, crane: str,
     return verdict
 
 
+def change_label(old: str, new: str) -> str:
+    repo, old_tag = split_ref(old)
+    return f"`{repo.rsplit('/', 1)[-1]}` `{old_tag[:19]}` → `{split_ref(new)[1][:19]}`"
+
+
 def markdown(result: Dict[str, Any], verdict: Dict[str, Any]) -> str:
     out = ["## 🔍 Image gate", ""]
     pairs = verdict["pairs"]
@@ -655,6 +664,10 @@ def markdown(result: Dict[str, Any], verdict: Dict[str, Any]) -> str:
             out.append(f"| `{src}` | `{p['old']}` | {p['old_cvss']} | |")
             out.append(f"| | `{p['new']}` | **{p['new_cvss']}** | {mark} {p['note']} |")
         out.append("")
+        out += cve_findings.section([
+            (change_label(p["old"], p["new"]),
+             cve_findings.compare(cve_findings.SEEN.get(p["old"]), cve_findings.SEEN.get(p["new"])))
+            for p in pairs]).split("\n")
     else:
         out += ["_No image reference changed at either revision._", ""]
 
