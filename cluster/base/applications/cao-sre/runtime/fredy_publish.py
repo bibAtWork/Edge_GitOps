@@ -85,6 +85,15 @@ def publish(candidate, paths):
     return {"status": "draft_opened", "url": url}
 
 
+def use_app_token():
+    """A mounted GitHub App replaces GH_TOKEN for gh and git."""
+    import github_app  # Mounted beside this script; only the publishing path needs it.
+
+    app = github_app.installation([REPO])
+    if app:
+        os.environ["GH_TOKEN"] = app.token
+
+
 def main():
     for path in sorted(SOURCE.glob("*.review.json")):
         sha = path.name.split(".", 1)[0]
@@ -107,6 +116,7 @@ def main():
         if stable_release() != (candidate["tag"], sha):
             save(receipt, {"status": "superseded"})
             continue
+        use_app_token()
         run("gh", "auth", "setup-git", "--hostname", "github.com")
         result = publish(candidate, paths)
         save(receipt, result)

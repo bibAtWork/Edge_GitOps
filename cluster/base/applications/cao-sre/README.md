@@ -275,6 +275,13 @@ Keep it outside Git; the live Secret is provisioned separately. If the token
 cannot access the private repository, the Job fails closed and retries the
 same candidate rather than writing a public PR for it.
 
+With a `github-proposer-app` Secret in `cao-sre` (keys `client-id` and
+`private-key.pem`), the source and publisher stages act as that GitHub App
+instead: each fetches a one-hour token for both repositories. The app needs
+Contents and Pull requests read/write and Actions, Checks and Commit statuses
+read, and must be installed on both repositories. Remove the Secret to go back
+to the token.
+
 Only private screener PRs can merge automatically. A second deterministic pass
 requires both the RCA's leading hypothesis and the author's tested fix to
 have numeric confidence at least 0.95, the exact recorded PR head and

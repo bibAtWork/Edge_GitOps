@@ -58,6 +58,7 @@ configMapGenerator:
       - pr_merge.py=runtime/pr_merge.py
       - fredy_review.py=runtime/fredy_review.py
       - fredy_publish.py=runtime/fredy_publish.py
+      - github_app.py=../cluster-maintainer/github_app.py
       - screener-pr-draft.md=profiles/screener-pr-draft.md
       - opencode-pr.json=runtime/opencode-pr.json
 generatorOptions:
