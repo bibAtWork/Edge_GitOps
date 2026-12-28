@@ -292,6 +292,9 @@ and register it in `scripts/ci/secret_bootstrap_coverage.py`. Keep this key in
 the cluster only. A next run that merges or comments as `<app>[bot]` shows the
 switch; a Secret with only one of the two keys fails the run.
 
+To rotate the key, generate a new one in the app's settings, put it into
+`github-merger-app-secret.yaml` with `sops`, then delete the old key there.
+
 To go back, remove the Secret from the `kustomization.yaml`; the worker uses the
 token again. It only trusts the app's own comments and revert PRs while the app
 is mounted. So afterwards, expect one new review comment on a pull request the

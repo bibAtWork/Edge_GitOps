@@ -4,6 +4,7 @@ resources:
   - worker.yaml
   - rollout-reader.yaml
   - ../../secrets/renovate-repository-github
+  - github-merger-app-secret.yaml
 configMapGenerator:
   - name: cluster-maintainer-code
     namespace: cluster-maintainer

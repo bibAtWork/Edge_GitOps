@@ -18,6 +18,7 @@ MANUAL_SOPS_RUNBOOKS = {
     "cluster/base/secrets/cao-alert-webhook-source/secret.yaml": "cluster/base/applications/cao-sre/README.md",
     "cluster/base/secrets/lakehouse-s3-secret.yaml": "docs/runbooks/lakehouse.md",
     "cluster/base/secrets/renovate-repository-github/secret.yaml": "docs/runbooks/renovate-rollout-worker.md",
+    "cluster/base/applications/cluster-maintainer/github-merger-app-secret.yaml": "docs/runbooks/renovate-rollout-worker.md",
     "cluster/base/applications/real-estate-screener/recovery-object-store.yaml": "docs/runbooks/real-estate-screener.md",
 }
 RECOVERY_GENERATED = {
