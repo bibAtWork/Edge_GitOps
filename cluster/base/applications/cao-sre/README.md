@@ -280,7 +280,8 @@ With a `github-proposer-app` Secret in `cao-sre` (keys `client-id` and
 instead: each fetches a one-hour token for both repositories. The app needs
 Contents and Pull requests read/write and Actions, Checks and Commit statuses
 read, and must be installed on both repositories. Remove the Secret to go back
-to the token.
+to the token. To rotate the key, generate a new one in the app's settings, put it
+into `github-proposer-app-secret.yaml` with `sops`, then delete the old key there.
 
 Only private screener PRs can merge automatically. A second deterministic pass
 requires both the RCA's leading hypothesis and the author's tested fix to
