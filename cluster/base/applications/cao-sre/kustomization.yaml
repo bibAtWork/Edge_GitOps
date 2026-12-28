@@ -5,6 +5,7 @@ resources:
   - workloads.yaml
   - access.yaml
   - ghcr-pull-secret.yaml
+  - github-proposer-app-secret.yaml
   - route.yaml
   - securitypolicy.yaml
   - oidc-secret-referencegrant.yaml
