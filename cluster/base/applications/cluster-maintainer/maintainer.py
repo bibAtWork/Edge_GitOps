@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import approved_rollout
 import ci_retries
+import github_app
 import node_exporter
 import rollout_guard
 from renovate_workflows import WORKLOAD_REVIEW, latest_runs, matching_runs, required_workflows, workload_profile
@@ -22,6 +23,9 @@ from renovate_workload_policy import WorkloadUpdate, workload_update
 
 
 OWNER = "bibAtWork"
+# The logins the worker writes as, casefolded. With a GitHub App it is the app's bot as well;
+# the state comments and revert PRs from before the switch stay the owner's.
+WRITERS = frozenset({OWNER.casefold()})
 REPO = f"{OWNER}/Edge_GitOps"
 BRANCH = "ops/talos_linux"
 SOURCE = f"/repos/{REPO}"
@@ -556,10 +560,10 @@ def commit(github, revision):
 
 
 def owner_comment(github, number, marker, create=False):
-    """Whether the owner's account recorded this state on the PR; with `create`, record it."""
+    """Whether the worker or the owner recorded this state on the PR; with `create`, record it."""
     endpoint = f"{SOURCE}/issues/{number}/comments"
     # The marker is the whole first line. Comments written before the visible note are the marker alone.
-    if any(item["user"]["login"].casefold() == OWNER.casefold()
+    if any(item["user"]["login"].casefold() in WRITERS
            and (item["body"] == marker or item["body"].startswith((marker + "\n", marker + "\r\n")))
            for item in github.pages(endpoint)):
         return True
@@ -677,7 +681,7 @@ def prepare_revert(github, pr, failed, audit, baseline=None):
 
 def recovery_context(github, pr):
     match = REVERT_REF.fullmatch(pr["head"].get("ref", ""))
-    if not match or pr["user"]["login"].casefold() != OWNER.casefold() or (
+    if not match or pr["user"]["login"].casefold() not in WRITERS or (
         (pr["head"]["repo"] or {}).get("full_name", "").casefold() != REPO.casefold()
     ):
         return None
@@ -823,9 +827,15 @@ def workload_preflight(github, pr, base):
 
 
 class ReviewFeedback:
-    def __init__(self, github):
+    def __init__(self, github, app_slug=None):
         self.github = github
-        self.author = github.request("/user")["id"]
+        if app_slug:
+            # An app token cannot ask who it is. The owner's notes from before the switch are
+            # still this worker's: not finding them would post a second one on every open PR.
+            self.authors = tuple(github.request(f"/users/{quote(login)}")["id"]
+                                 for login in (f"{app_slug}[bot]", OWNER))
+        else:
+            self.authors = (github.request("/user")["id"],)
         self.label_ready = False
 
     def ensure_label(self):
@@ -864,7 +874,7 @@ class ReviewFeedback:
         note, ownership = None, "operator" if labeled else "managed"
         for comment in self.github.pages(f"{issue}/comments"):
             marker = REVIEW_MARKER.match(comment.get("body") or "")
-            if marker and (comment.get("user") or {}).get("id") == self.author:
+            if marker and (comment.get("user") or {}).get("id") in self.authors:
                 note, ownership = comment, marker[1]
                 break
 
@@ -1110,7 +1120,7 @@ def main():
     mode = os.environ.get("MAINTAINER_MODE", "audit")
     repository_token = os.environ.get("REPOSITORY_TOKEN")
     project = os.environ.get("MAINTAINER_PROJECT")
-    global SCOPE, SIGNALS
+    global SCOPE, SIGNALS, WRITERS
     try:
         SCOPE = os.environ.get("MAINTAINER_SCOPE", "pilot")
         if SCOPE not in {"pilot", "non-major"}:
@@ -1118,6 +1128,12 @@ def main():
         SIGNALS = os.environ.get("MAINTAINER_SIGNALS", "off")
         if SIGNALS not in {"off", "report", "enforce"}:
             raise ValueError
+        # A mounted GitHub App replaces the token. Its token outlasts a run (activeDeadlineSeconds).
+        app = None if mode == "audit" else github_app.installation(
+            [REPO], os.environ.get("GITHUB_APP_DIR", github_app.DIRECTORY))
+        WRITERS = frozenset({OWNER.casefold()} | ({f"{app.slug}[bot]".casefold()} if app else set()))
+        if app:
+            repository_token = app.token
         if mode not in {"audit", "review", "merge"} or (mode != "audit" and not repository_token):
             raise ValueError
         repository = GitHub(repository_token)
@@ -1128,9 +1144,9 @@ def main():
             if project_number < 1 or not project_token:
                 raise ValueError
             audit = AuditProject(GitHub(project_token), project_number)
-        feedback = None if mode == "audit" else ReviewFeedback(repository)
+        feedback = None if mode == "audit" else ReviewFeedback(repository, app and app.slug)
         reconcile(repository, audit, mode, feedback)
-    except APIError as exc:
+    except (APIError, github_app.AppError) as exc:
         print(f"Cluster maintainer: {exc}", file=sys.stderr)
         return 1
     except OSError as exc:

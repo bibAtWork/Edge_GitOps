@@ -55,6 +55,7 @@ spec:
                 - name: PROJECT_TOKEN
                   valueFrom:
                     secretKeyRef: {name: renovate-project-github, key: token, optional: true}
+                # Unused once the github-merger-app Secret exists: the worker then acts as that app.
                 - name: REPOSITORY_TOKEN
                   valueFrom:
                     secretKeyRef: {name: renovate-repository-github, key: token}
@@ -68,9 +69,13 @@ spec:
                   drop: [ALL]
               volumeMounts:
                 - {name: code, mountPath: /worker, readOnly: true}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
           volumes:
             - name: code
               configMap: {name: cluster-maintainer-code}
+            # client-id and private-key.pem. Empty until the Secret exists.
+            - name: github-app
+              secret: {secretName: github-merger-app, optional: true, defaultMode: 0444}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

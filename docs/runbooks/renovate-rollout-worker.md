@@ -279,6 +279,24 @@ operator decision`.
    repository's SOPS age recipient. Verify a successful scheduled run with the
    replacement before revoking the old token.
 
+### Acting as a GitHub App
+
+The worker acts as a GitHub App instead of the token above as soon as the
+`github-merger-app` Secret exists in `cluster-maintainer`, with the keys
+`client-id` and `private-key.pem`. It then fetches a one-hour token for this
+repository on every run. The app needs Contents, Pull requests, Actions and
+Workflows read/write and Commit statuses read.
+
+Commit the Secret SOPS-encrypted, add it to the worker's `kustomization.yaml`
+and register it in `scripts/ci/secret_bootstrap_coverage.py`. Keep this key in
+the cluster only. A next run that merges or comments as `<app>[bot]` shows the
+switch; a Secret with only one of the two keys fails the run.
+
+To go back, remove the Secret from the `kustomization.yaml`; the worker uses the
+token again. It only trusts the app's own comments and revert PRs while the app
+is mounted. So afterwards, expect one new review comment on a pull request the
+app had commented on, and merge a revert PR the app had opened by hand.
+
 Set `MAINTAINER_MODE=review` to publish feedback, or `merge` to publish feedback
 and merge eligible updates. Both modes require the repository credential.
 The worker maintains one comment per Renovate PR and applies `human-review`

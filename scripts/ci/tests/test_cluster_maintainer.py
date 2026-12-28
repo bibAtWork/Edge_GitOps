@@ -708,6 +708,70 @@ class RetryTest(unittest.TestCase):
         })
 
 
+class AppIdentityTest(unittest.TestCase):
+    """With a GitHub App the worker writes as a bot, and what it wrote before stays its own."""
+
+    BOT = "bibatwork-merger[bot]"
+    WRITERS = frozenset({worker.OWNER.casefold(), BOT})
+
+    def comment(self, login):
+        github = Mock()
+        github.pages.return_value = [{"body": worker.healthy_marker(HEAD), "user": {"login": login}}]
+        return worker.owner_comment(github, 7, worker.healthy_marker(HEAD))
+
+    def test_the_bots_state_counts_only_while_the_app_is_the_worker(self):
+        self.assertFalse(self.comment(self.BOT))
+        with patch.object(worker, "WRITERS", self.WRITERS):
+            self.assertTrue(self.comment(self.BOT))
+            self.assertTrue(self.comment(worker.OWNER))
+            self.assertFalse(self.comment("someone[bot]"))
+
+    def test_review_notes_from_before_the_switch_are_updated_not_repeated(self):
+        ids = {f"/users/{worker.OWNER}": 29, "/users/bibatwork-merger%5Bbot%5D": 77}
+        for author, posts in ((29, 0), (77, 0), (5, 1)):
+            with self.subTest(author=author):
+                pr, github = renovate_pr(), Mock()
+                note = {"id": 1, "user": {"id": author},
+                        "body": "<!-- cluster-maintainer:human-review:managed -->\nold"}
+                github.pages.return_value = [note]
+                github.request.side_effect = lambda path, payload=None, method=None: (
+                    {"id": ids[path]} if path in ids else pr)
+                worker.ReviewFeedback(github, "bibatwork-merger").sync(pr, "human review (held)")
+                paths = [(item.args[0], item.args[2:]) for item in github.request.call_args_list]
+                self.assertNotIn("/user", [path for path, _ in paths])
+                self.assertEqual(sum(path.endswith("/issues/123/comments") for path, _ in paths), posts)
+
+    def run_main(self, app, environment):
+        seen = {}
+
+        def reconcile(github, audit, mode, feedback):
+            seen.update(token=github.token, writers=worker.WRITERS)
+
+        environment = {"MAINTAINER_MODE": "merge", "MAINTAINER_PROJECT": ""} | environment
+        with patch.dict(os.environ, environment, clear=True), \
+                patch.object(worker.github_app, "installation", return_value=app) as installation, \
+                patch.object(worker, "ReviewFeedback") as feedback, \
+                patch.object(worker, "reconcile", reconcile), \
+                patch.object(worker, "JobAudit"), \
+                patch.object(worker, "WRITERS", worker.WRITERS), \
+                patch.object(worker, "SCOPE", worker.SCOPE), patch.object(worker, "SIGNALS", worker.SIGNALS):
+            status = worker.main()
+        return status, seen, installation, feedback
+
+    def test_a_mounted_app_replaces_the_token(self):
+        app = worker.github_app.Installation("short-lived", "bibatwork-merger")
+        status, seen, installation, feedback = self.run_main(app, {"REPOSITORY_TOKEN": "owner-token"})
+        self.assertEqual((status, seen["token"], seen["writers"]), (0, "short-lived", self.WRITERS))
+        self.assertEqual(installation.call_args.args[0], [worker.REPO])
+        self.assertEqual(feedback.call_args.args[1], "bibatwork-merger")
+
+    def test_without_an_app_the_worker_stays_as_it_was(self):
+        status, seen, _, feedback = self.run_main(None, {"REPOSITORY_TOKEN": "owner-token"})
+        self.assertEqual((status, seen["token"]), (0, "owner-token"))
+        self.assertEqual(seen["writers"], frozenset({worker.OWNER.casefold()}))
+        self.assertIsNone(feedback.call_args.args[1])
+
+
 class FeedbackTest(unittest.TestCase):
     def setUp(self):
         self.github = Mock()
