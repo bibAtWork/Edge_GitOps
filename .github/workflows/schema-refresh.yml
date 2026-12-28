@@ -24,13 +24,21 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    environment: automation
     timeout-minutes: 30
     steps:
       # A pull request opened with the ambient GITHUB_TOKEN receives no checks,
       # see trivy-auto-patch.yml.
+      - name: Get a token for the proposer app
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PROPOSER_CLIENT_ID }}
+          private-key: ${{ secrets.PROPOSER_APP_KEY }}
+
       - uses: actions/checkout@v7
         with:
-          token: ${{ secrets.AUTOPATCH_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
       - name: Install Helm and PyYAML for chart rendering
         run: |
           curl -fsSL https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz | tar -xz -C /tmp linux-amd64/helm
@@ -42,5 +50,5 @@ jobs:
           python3 -m scripts.ci.kube_schemas sync --refresh | tee "$RUNNER_TEMP/schema-refresh.txt"
       - name: Propose the result
         env:
-          GH_TOKEN: ${{ secrets.AUTOPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 scripts/ci/schema_refresh_pr.py "$RUNNER_TEMP/schema-refresh.txt"

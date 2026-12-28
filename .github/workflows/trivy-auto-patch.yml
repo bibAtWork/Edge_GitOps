@@ -30,35 +30,30 @@ name: Trivy auto-patch
 # never appear, so the one path that changes image tags on security grounds was
 # also the least validated path in the repository.
 #
-# AUTOPATCH_TOKEN is a separate identity, so its events propagate normally. A
-# fine-grained PAT scoped to this repository with Contents: read/write and
-# Pull requests: read/write is enough.
+# The proposer GitHub App is a separate identity, so its events propagate
+# normally, and what it opens can be approved by the owner. Its private key is a
+# secret of the `automation` environment, which only the deploy and default
+# branches may use: a workflow pushed to any other branch cannot read it.
 on:
   schedule:
     - cron: "30 6 * * *"
   workflow_dispatch: {}
 
+# Everything this writes, it writes with the app's token.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   auto-patch:
     runs-on: ubuntu-latest
+    environment: automation
     steps:
-      # Fail fast and loudly rather than fall back to GITHUB_TOKEN. A fallback
-      # would restore exactly the failure this exists to fix, and restore it
-      # invisibly: the PR would look normal and simply never be checked. A
-      # scheduled workflow that fails is noticed; a PR with no checks is not.
-      - name: Require a non-ambient token
-        env:
-          AUTOPATCH_TOKEN: ${{ secrets.AUTOPATCH_TOKEN }}
-        run: |
-          if [ -z "${AUTOPATCH_TOKEN}" ]; then
-            echo "::error::AUTOPATCH_TOKEN is not set. PRs opened with the ambient GITHUB_TOKEN receive no CI at all (GitHub raises no workflow events for that token), and branch protection here requires status checks. Create a fine-grained PAT scoped to this repository with Contents: read/write and Pull requests: read/write, then add it as the AUTOPATCH_TOKEN repository secret."
-            exit 1
-          fi
-          echo "AUTOPATCH_TOKEN present"
+      - name: Get a token for the proposer app
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PROPOSER_CLIENT_ID }}
+          private-key: ${{ secrets.PROPOSER_APP_KEY }}
 
       - name: Checkout
         uses: actions/checkout@v7
@@ -69,7 +64,7 @@ jobs:
           # but pushing as the same non-ambient identity keeps `synchronize`
           # working too, so a later commit to one of these branches re-runs the
           # checks rather than silently not.
-          token: ${{ secrets.AUTOPATCH_TOKEN }}
+          token: ${{ steps.app.outputs.token }}
 
       # Pinned release tarball rather than `install.sh | sh` off the `main`
       # branch. That form fetched an unversioned script from a moving branch and
@@ -112,5 +107,5 @@ jobs:
 
       - name: Propose patches for tracked images with a Critical CVE
         env:
-          GH_TOKEN: ${{ secrets.AUTOPATCH_TOKEN }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: python3 scripts/ci/trivy_auto_patch.py
