@@ -79,6 +79,7 @@ spec:
                 - {name: workspace, mountPath: /workspace}
                 - {name: pristine, mountPath: /pristine}
                 - {name: source-home, mountPath: /home/cao}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
                 - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
@@ -123,6 +124,7 @@ spec:
                 - {name: workspace, mountPath: /workspace}
                 - {name: pristine, mountPath: /pristine}
                 - {name: publisher-home, mountPath: /home/cao}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
                 - {name: tmp, mountPath: /tmp}
                 - {name: evidence, mountPath: /handoffs, subPath: handoffs, readOnly: true}
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
@@ -147,6 +149,7 @@ spec:
                 - {name: evidence, mountPath: /fredy-review, subPath: fredy-review, readOnly: true}
                 - {name: evidence, mountPath: /fredy-published, subPath: fredy-published}
                 - {name: fredy-home, mountPath: /home/cao}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
                 - {name: fredy-tmp, mountPath: /tmp}
           volumes:
             - name: config
@@ -171,6 +174,10 @@ spec:
               emptyDir: {sizeLimit: 256Mi}
             - name: evidence
               persistentVolumeClaim: {claimName: cao-sre-state}
+            # client-id and private-key.pem, empty until the Secret exists. Never mount it
+            # in the author stage: that one runs the agent.
+            - name: github-app
+              secret: {secretName: github-proposer-app, optional: true, defaultMode: 0440}
 ---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
