@@ -367,5 +367,14 @@ class RenovateCoverage(unittest.TestCase):
             self.assertEqual(len(coverage.inventory(coverage.source_files(root))), 1)
 
 
+    def test_every_secret_the_config_names_gets_a_stand_in(self):
+        text = '{"hostRules": [{"password": "{{ secrets.A_TOKEN }}"}, {"token": "{{secrets.B}}"}]}'
+        self.assertEqual(set(coverage.placeholder_secrets(text)), {"A_TOKEN", "B"})
+
+    def test_the_committed_config_has_no_secret_without_a_stand_in(self):
+        text = (Path(__file__).resolve().parents[3] / "renovate.json").read_text(encoding="utf-8")
+        self.assertEqual(text.count("secrets."), len(coverage.placeholder_secrets(text)))
+
+
 if __name__ == "__main__":
     unittest.main()
