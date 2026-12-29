@@ -375,6 +375,15 @@ def source_files(root):
     return files
 
 
+def placeholder_secrets(config_text):
+    """Stand-ins for the secrets renovate.json names, so Renovate accepts the config.
+
+    The real values live in the Mend portal. Extraction looks nothing up, so no value is used.
+    """
+    names = re.findall(r"\{\{\s*secrets\.(\w+)\s*\}\}", config_text)
+    return {name: "placeholder" for name in names}
+
+
 def run_extraction(root, log_path):
     """Run the installed, version-pinned native CLIs against the PR checkout."""
     tool_dir = Path(tempfile.mkdtemp(prefix="renovate-coverage-tools-"))
@@ -389,7 +398,8 @@ def run_extraction(root, log_path):
         # A trusted global config selects local extraction only. renovate.json is
         # still loaded as repository config; baseBranchPatterns are ignored locally.
         (tool_dir / "config.json").write_text(json.dumps({"platform": "local", "dryRun": "extract",
-            "onboarding": False, "requireConfig": "required", "configValidationError": True}), encoding="utf-8")
+            "onboarding": False, "requireConfig": "required", "configValidationError": True,
+            "secrets": placeholder_secrets((root / "renovate.json").read_text(encoding="utf-8"))}), encoding="utf-8")
         log_path.unlink(missing_ok=True)
         subprocess.run([str(binaries / "renovate")], cwd=root, env=env, check=True)
         return extracted_packages(log_path.read_text(encoding="utf-8"))
