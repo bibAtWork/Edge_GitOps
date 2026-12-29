@@ -20,6 +20,15 @@
     "labels": ["renovate", "security"]
   },
   "osvVulnerabilityAlerts": true,
+  "hostRules": [
+    {
+      "description": "The bibatwork images are private and the GitHub App token cannot read them. GHCR_READ_TOKEN is a classic PAT with read:packages only, stored in the Mend developer portal.",
+      "hostType": "docker",
+      "matchHost": "ghcr.io",
+      "username": "bibAtWork",
+      "password": "{{ secrets.GHCR_READ_TOKEN }}"
+    }
+  ],
   "flux": {
     "enabled": true,
     "managerFilePatterns": [
