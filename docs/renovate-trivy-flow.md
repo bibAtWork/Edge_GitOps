@@ -161,7 +161,7 @@ rather than holding the group back. That is exactly how zot drifted: the chart c
 age gate while its image had not. The `appVersion` comparison reports it in the PR comment;
 the pin's own update closes it, and the cluster's health after the merge judges the pair.
 
-The global 48-hour release-age gate applies when Renovate's datasource provides a release
+The global 24-hour release-age gate applies when Renovate's datasource provides a release
 timestamp. With `minimumReleaseAgeBehaviour: timestamp-optional`, updates without a
 supported timestamp (including GHCR and Quay container tags) can still open PRs; their
 publication age is not verified by Renovate. The normal CI, image gate and major-version
