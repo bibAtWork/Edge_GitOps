@@ -288,6 +288,12 @@
       "minimumReleaseAge": null
     },
     {
+      "description": "A new cao-sre image can carry a new Node or tool runtime, so its digest update is only raised once approved on the Dependency Dashboard.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/bibatwork/cao-sre"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "Screener workload image fields are transformed from the single Kustomize newTag pin; only the Kustomize manager should update that version.",
       "matchManagers": ["kubernetes"],
       "matchPackageNames": ["ghcr.io/bibatwork/real-estate-screener"],
