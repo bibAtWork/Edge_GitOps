@@ -37,7 +37,11 @@ jobs:
           file: cluster/base/applications/cao-sre/Dockerfile
           platforms: linux/amd64
           push: true
-          tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          # Renovate follows `latest` to find the newest build of the deploy branch,
+          # so no other branch may move it.
+          tags: |
+            ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+            ${{ github.ref == 'refs/heads/ops/talos_linux' && format('{0}:latest', steps.image.outputs.name) || '' }}
       - name: Show immutable image reference
         shell: bash
         run: echo "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
