@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+    name: recovery-object-store
+    namespace: value-screener
+type: Opaque
+stringData:
+    access_key_id: ENC[AES256_GCM,data:tc3FBiFlWEWUMZC6TEdkqUNIIjg=,iv:7MLFIwowhvT368PFDaEhTj8ntc9mf1XJigyv49SGYZw=,tag:hHar62Ua1TW1+tfHoy0PyA==,type:str]
+    secret_access_key: ENC[AES256_GCM,data:CcmC5YPVtlWFMfG7/9zqaXqcSADG/IkiU9HuZvrKKXjkL96/8gWHltpxclvdI97/,iv:go2rSYxa9O6PGtl3BWrGW6YfXve3f4EdA6RYXs5d6dY=,tag:bF41VV/wVkicQUhRMjVYsA==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBoQ1JoVmhsYkJMckZXY1N0
+            NDBOeURyVmFBTFpkNHMxUDNrc09yRUxMRVVZCk53cm5SNUZqTUF1ek9nbGE3YnBQ
+            SkNWblg5bVNKbE1SclJrd1pzZENOelkKLS0tIDB4QW1PeTlXOGU5eCtpRXExTkN1
+            ZFlrb0J3NEVlcjBHYnhFbVBnNGtmb1UKv5Y9MoV9htjz9A0EZmwezJo0UnjD2IFx
+            ZRpaHy0Jzlnh/vDp90saVPeWo42wC8onFsEOcNQduWWUI9FVW60GGA==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1wgk7g6rwkm2xjq08vj66aa53rxhdxvzjldrurkukcfuacxxxj34svculzn
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-30T23:07:44Z"
+    mac: ENC[AES256_GCM,data:Kc/72rcIO8VfpFNDWUzurggWtabdcknAtvvLGlnLOaVkkqTtEZNcL5iAdZr7/WBu2OI8XWaXM0GjtFt3rGmQqNOWeSs7CZfrecKL9gq3BVpMo74F4jk1dOF4kyUIQVDGZKGeWLwvLeG73rP9ne9pGbzWjEaLvZO4ruHW0u6oNQE=,iv:HElJvHObsN4fJ8bDCgoRFzA5OOfS9jrEg4S5ez+Gh2g=,tag:hGXOQFnjyOS+v8iFjebf8g==,type:str]
+    version: 3.13.3

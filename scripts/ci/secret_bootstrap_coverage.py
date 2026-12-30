@@ -20,6 +20,7 @@ MANUAL_SOPS_RUNBOOKS = {
     "cluster/base/secrets/renovate-repository-github/secret.yaml": "docs/runbooks/renovate-rollout-worker.md",
     "cluster/base/applications/cluster-maintainer/github-merger-app-secret.yaml": "docs/runbooks/renovate-rollout-worker.md",
     "cluster/base/applications/real-estate-screener/recovery-object-store.yaml": "docs/runbooks/real-estate-screener.md",
+    "cluster/base/applications/value-screener/recovery-object-store.yaml": "docs/runbooks/value-screener.md",
 }
 RECOVERY_GENERATED = {
     "cluster/base/infrastructure/37-backup-system/recovery-aws-promoter.yaml",

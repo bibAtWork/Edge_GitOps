@@ -1,0 +1,43 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: value-screener-pg
+  namespace: value-screener
+spec:
+  instances: 1
+  enablePDB: false
+  stopDelay: 300
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie@sha256:f438b123b736732a3632dd6475336f28f5ba6f0ae947f0a857d554b03d4d980d
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: recovery
+        # A new archive per major: the old one stays restorable.
+        serverName: value-screener-pg-pg18
+  bootstrap:
+    initdb:
+      database: valuescreener
+      owner: valuescreener
+  storage:
+    size: 10Gi
+    storageClass: longhorn-db
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  # One instance: nothing waits to take over, so renew every 15 s instead of
+  # every 2 s. Each renewal is an etcd write and an audit record.
+  primaryLease:
+    leaseDurationSeconds: 60
+    renewDeadlineSeconds: 40
+    retryPeriodSeconds: 15
+  postgresql:
+    parameters:
+      # A forced switch writes a full 16 MB segment however little it holds. An
+      # hour bounds what a lost volume loses; the offsite copy is nightly.
+      archive_timeout: '1h'
+      max_connections: '40'
+      shared_buffers: 128MB

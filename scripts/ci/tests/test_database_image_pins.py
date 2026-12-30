@@ -29,7 +29,7 @@ class DatabaseImagePins(unittest.TestCase):
     def test_every_cluster_in_the_tree_runs_an_approved_image(self):
         found = dict(clusters())
         self.assertGreaterEqual(set(found), {"keycloak-pg", "filer-meta-pg", "immich-pg", "lakehouse-pg",
-                                             "screener-pg"})
+                                             "screener-pg", "value-screener-pg"})
         self.assertEqual({n: i for n, i in found.items() if not approved(n, i)}, {})
 
     def test_no_file_in_the_tree_names_a_major_outside_the_list(self):
