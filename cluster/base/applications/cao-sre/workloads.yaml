@@ -65,7 +65,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: cao
-          image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+          image: ghcr.io/bibatwork/cao-sre:v1.0.29@sha256:ca70fa6d3a0bd02ce2fd348008b364035033161f460d2985b3cb52fa98fac063
           imagePullPolicy: IfNotPresent
           command: [/bin/sh, /config/entrypoint.sh]
           ports:
