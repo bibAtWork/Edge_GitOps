@@ -645,7 +645,7 @@ spec:
               EPOCH="${APP##*-}"
               APP="${APP%-*}"
               case "$APP" in
-                immich|paperless|keycloak|seaweedfs|real-estate-screener|lakehouse)
+                immich|paperless|keycloak|seaweedfs|real-estate-screener|lakehouse|value-screener)
                   case "$EPOCH" in
                     ''|*[!0-9]*) ;;
                     *)

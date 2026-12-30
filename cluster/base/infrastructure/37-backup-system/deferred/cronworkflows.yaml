@@ -476,3 +476,65 @@ spec:
       parameters:
         - name: application
           value: lakehouse
+---
+# value-screener: as the real-estate screener, a restore-tested point before the offsite
+# copy, and a monthly point-in-time drill of the live archive.
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: recovery-point-value-screener
+  namespace: backup-system
+spec:
+  schedules:
+    - "0 1 * * *"
+  timezone: UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 86400
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  workflowSpec:
+    priority: 10
+    workflowTemplateRef:
+      name: recovery-point
+    arguments:
+      parameters:
+        - name: application
+          value: value-screener
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: promote-value-screener
+  namespace: backup-system
+spec:
+  schedules:
+    - "0 3 * * *"
+  timezone: UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 86400
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  workflowSpec:
+    workflowTemplateRef:
+      name: promote
+    arguments:
+      parameters:
+        - name: application
+          value: value-screener
+---
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: drill-value-screener-pitr
+  namespace: backup-system
+spec:
+  schedules:
+    - "0 6 22 * *"
+  timezone: UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 2678400
+  successfulJobsHistoryLimit: 4
+  failedJobsHistoryLimit: 4
+  workflowSpec:
+    workflowTemplateRef:
+      name: drill-value-screener-pitr
