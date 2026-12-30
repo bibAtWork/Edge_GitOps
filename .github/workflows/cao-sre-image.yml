@@ -12,6 +12,11 @@ permissions:
   contents: read
   packages: write
 
+# Images are versioned <series>.<run number>. Raise the series by hand for a
+# change worth a minor or major version, such as a new Node major.
+env:
+  VERSION_SERIES: v1.0
+
 jobs:
   image:
     runs-on: ubuntu-latest
@@ -37,11 +42,10 @@ jobs:
           file: cluster/base/applications/cao-sre/Dockerfile
           platforms: linux/amd64
           push: true
-          # Renovate follows `latest` to find the newest build of the deploy branch,
-          # so no other branch may move it.
+          # Renovate offers the highest version, so only the deploy branch publishes one.
           tags: |
             ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
-            ${{ github.ref == 'refs/heads/ops/talos_linux' && format('{0}:latest', steps.image.outputs.name) || '' }}
+            ${{ github.ref == 'refs/heads/ops/talos_linux' && format('{0}:{1}.{2}', steps.image.outputs.name, env.VERSION_SERIES, github.run_number) || '' }}
       - name: Show immutable image reference
         shell: bash
         run: echo "${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

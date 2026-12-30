@@ -208,7 +208,10 @@ access both harnesses' credentials.
    docker push ghcr.io/bibatwork/cao-sre:poc-1
    ```
 
-2. The published digest is pinned in `workloads.yaml`; the Deployment uses the
+   Builds on `ops/talos_linux` are tagged `v1.0.<run number>`. Renovate lists a
+   newer version on its Dependency Dashboard and raises it once approved.
+
+2. The version and digest are pinned in `workloads.yaml` and `pr-worker.yaml`; the Deployment uses the
    independent `ghcr-pull` Secret in `cao-sre` to pull it. Reconcile through
    Flux, which decrypts the SOPS Secrets. Do not directly
    `kubectl apply -k` the encrypted source: that would install ciphertext as

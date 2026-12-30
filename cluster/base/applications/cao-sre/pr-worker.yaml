@@ -41,7 +41,7 @@ spec:
               type: RuntimeDefault
           initContainers:
             - name: select
-              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
               command: [/bin/sh, /config/pr_select_entrypoint.sh]
               securityContext:
                 allowPrivilegeEscalation: false
@@ -59,7 +59,7 @@ spec:
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
                 - {name: evidence, mountPath: /pr-state, subPath: pr-state, readOnly: true}
             - name: source
-              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
               command: [/bin/sh, /config/pr_source_entrypoint.sh]
               env:
                 - name: GH_TOKEN
@@ -85,7 +85,7 @@ spec:
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
                 - {name: evidence, mountPath: /pr-state, subPath: pr-state}
             - name: author
-              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
               command: [/bin/sh, /config/pr_worker_entrypoint.sh]
               securityContext:
                 allowPrivilegeEscalation: false
@@ -104,7 +104,7 @@ spec:
                 - {name: tmp, mountPath: /tmp}
           containers:
             - name: publisher
-              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
               command: [/bin/sh, /config/pr_publisher_entrypoint.sh]
               env:
                 - name: GH_TOKEN
@@ -130,7 +130,7 @@ spec:
                 - {name: evidence, mountPath: /reports, subPath: reports, readOnly: true}
                 - {name: evidence, mountPath: /pr-state, subPath: pr-state}
             - name: fredy-publisher
-              image: ghcr.io/bibatwork/cao-sre@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
+              image: ghcr.io/bibatwork/cao-sre:v1.0.0@sha256:751f47abb4247bf57b681310b6fc4d6961c4d4c77a423ffebd2d9948639e845c
               command: [python3, /config/fredy_publish.py]
               env:
                 - name: GH_TOKEN
