@@ -12,7 +12,7 @@
   "prHourlyLimit": 25,
   "prConcurrentLimit": 100,
   "rebaseWhen": "conflicted",
-  "minimumReleaseAge": "48 hours",
+  "minimumReleaseAge": "24 hours",
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "vulnerabilityAlerts": {
     "enabled": true,
@@ -282,7 +282,7 @@
       "allowedVersions": "/^(?:22|24|26)-bookworm-slim$/"
     },
     {
-      "description": "Deploy first-party bibatwork GHCR images without the 48-hour release-age delay; upstream dependencies retain the global wait.",
+      "description": "Deploy first-party bibatwork GHCR images without the 24-hour release-age delay; upstream dependencies retain the global wait.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["/^ghcr\\.io\\/bibatwork\\//"],
       "minimumReleaseAge": null
