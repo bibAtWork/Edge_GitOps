@@ -5,9 +5,6 @@ metadata:
 spec:
   schedule: '30 7 * * *'
   timeZone: Europe/Berlin
-  # Suspended until a run with every company loaded has been timed and the
-  # limits below have been set from it.
-  suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 3600
   successfulJobsHistoryLimit: 1
@@ -16,8 +13,9 @@ spec:
     spec:
       # The next run is the retry.
       backoffLimit: 0
-      # Five minutes above the run's own limit (daily_run.time_limit_minutes, 60).
-      activeDeadlineSeconds: 3900
+      # Five minutes above the run's own limit (daily_run.time_limit_minutes, 180).
+      # Measured: 68 minutes with 1433 companies loaded.
+      activeDeadlineSeconds: 11100
       template:
         metadata:
           labels:
@@ -57,7 +55,7 @@ spec:
             resources:
               requests:
                 cpu: 250m
-                memory: 256Mi
+                memory: 768Mi
               limits:
                 cpu: '2'
                 memory: 2Gi
