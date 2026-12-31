@@ -16,9 +16,14 @@ If multiple files belong to the same logical change (e.g., a new resource + its 
 
 ### SeaweedFS authentication
 
-SeaweedFS S3 access uses **a single admin credential** (`seaweedfs-s3-secret`) combined with a **Cilium network policy** that restricts port 8333 to authorized pods only (`allow-seaweedfs-internal.yaml`).
+SeaweedFS S3 access is restricted by a **Cilium network policy** that opens port 8333 to authorized pods only (`allow-seaweedfs-internal.yaml`). The network policy is the primary auth boundary inside the cluster; the credential is a second layer for defence-in-depth. Never switch to anonymous access.
 
-This is intentional. Do not add per-bucket IAM users or switch to anonymous access. The network policy is the primary auth boundary inside the cluster; the credential is a second layer for defence-in-depth.
+Which credential a workload gets depends on whose it is:
+
+- Platform components use the **admin credential** (`seaweedfs-s3-secret`).
+- An application that archives its database into a bucket of its own gets **an identity limited to that bucket** (`Read`, `Write`, `List` on it): `screener-recovery`, `lakehouse`, `value-screener-recovery`. Its namespace then never holds the admin credential, which reaches every bucket, the backup repository included.
+
+Add an identity only for that second case, one per application bucket.
 
 If the credential needs rotating, use:
 ```bash

@@ -53,6 +53,9 @@ spec:
             cnpg.io/cluster: screener-pg
             io.kubernetes.pod.namespace: real-estate-screener
         - matchLabels:
+            cnpg.io/cluster: value-screener-pg
+            io.kubernetes.pod.namespace: value-screener
+        - matchLabels:
             cnpg.io/cluster: lakehouse-pg
             io.kubernetes.pod.namespace: lakehouse
       toPorts:

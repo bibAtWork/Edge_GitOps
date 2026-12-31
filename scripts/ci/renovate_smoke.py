@@ -76,7 +76,8 @@ def isolated(directory):
 
 
 def aws_cli(box, image, read):
-    buckets = ("zot-registry", "recovery", "lakehouse-data", "screener-recovery")
+    buckets = ("zot-registry", "recovery", "lakehouse-data", "screener-recovery",
+               "value-screener-recovery")
     credentials = {"AWS_ACCESS_KEY_ID": "smoke-test-user",
                    "AWS_SECRET_ACCESS_KEY": secrets.token_hex(24), "AWS_DEFAULT_REGION": "us-east-1"}
     box.run(read("seaweedfs"), "mini", "-dir=/data", name="s3", entrypoint="/usr/bin/weed",

@@ -210,8 +210,9 @@ Every namespace now gets ingress exactly one of these ways:
    not everyone" — `allow-seaweedfs-internal`'s caller list (Zot, the recovery system and the CNPG WAL
    archivers) is the only current example. This is what closes the gap `CLAUDE.md`'s
    SeaweedFS architecture note always assumed existed: the Cilium policy restricting
-   `:8333` genuinely is the primary auth boundary now, with the shared admin credential
-   as real defence-in-depth rather than the only thing actually enforcing anything.
+   `:8333` genuinely is the primary auth boundary now, with the S3 credential (the admin
+   one, or an application's own for its archive bucket) as real defence-in-depth rather
+   than the only thing actually enforcing anything.
 4. **`ingressDeny`**, which wins over any `allow` regardless of specificity —
    `restrict-vmsingle-ingress` is still the only user of this pattern, denying
    `node-exporter`/`kube-state-metrics`/`otel-agent` from querying VictoriaMetrics

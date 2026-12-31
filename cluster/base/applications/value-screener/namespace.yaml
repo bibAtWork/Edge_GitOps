@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: value-screener
+  labels:
+    homelab.local/application: 'true'
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    homelab.local/recovery: persistent
+    homelab.local/recovery-reason: CNPG on retained Longhorn storage, in the recovery
+      system. Older company accounts cannot be loaded again once the source drops them.

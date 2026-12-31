@@ -72,7 +72,8 @@ class DatabaseRestore(unittest.TestCase):
 
     def test_point_in_time_drills_read_the_image_and_server_name_of_their_database(self):
         for drill, cluster in (("drill-pitr", "keycloak-pg"), ("drill-screener-pitr", "screener-pg"),
-                               ("drill-lakehouse-pitr", "lakehouse-pg")):
+                               ("drill-lakehouse-pitr", "lakehouse-pg"),
+                               ("drill-value-screener-pitr", "value-screener-pg")):
             script = template(self.docs, drill, "recover")["container"]["args"][0]
             with self.subTest(drill=drill):
                 self.assertIn("imageName: $IMAGE", script)

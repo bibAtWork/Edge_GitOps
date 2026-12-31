@@ -21,6 +21,7 @@ resources:
   - workflow-templates/drill-pitr.yaml
   - workflow-templates/drill-screener-pitr.yaml
   - workflow-templates/drill-lakehouse-pitr.yaml
+  - workflow-templates/drill-value-screener-pitr.yaml
   - workflow-templates/drill-keycloak-aws.yaml
   - cronworkflows.yaml
   - recovery-policy.yaml

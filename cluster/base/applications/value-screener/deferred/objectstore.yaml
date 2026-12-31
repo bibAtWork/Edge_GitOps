@@ -1,0 +1,35 @@
+# The database's archive, in a bucket of its own with a credential limited to
+# that bucket. It is copied into the shared restic repository only after a base
+# backup and its WAL pass a restore test.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: recovery
+  namespace: value-screener
+spec:
+  retentionPolicy: "7d"
+  configuration:
+    destinationPath: s3://value-screener-recovery/postgres/
+    endpointURL: http://seaweedfs-s3.seaweedfs.svc:8333 # nosonar
+    s3Credentials:
+      accessKeyId:
+        name: recovery-object-store
+        key: access_key_id
+      secretAccessKey:
+        name: recovery-object-store
+        key: secret_access_key
+    data:
+      # Not compressed: restic cannot deduplicate a compressed stream. One
+      # uploader capped at 16 MiB/s to reduce contention with etcd.
+      jobs: 1
+      additionalCommandArgs:
+        - "--max-bandwidth=16777216"
+    wal:
+      compression: gzip
+  instanceSidecarConfiguration:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
