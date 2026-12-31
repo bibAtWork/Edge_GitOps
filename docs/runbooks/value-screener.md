@@ -1,7 +1,7 @@
 # value-screener
 
 A private application (source in its own repository, `value-screener`). This page covers what the cluster
-runs for it: today the database and its backups; the application itself follows.
+runs for it: the database and its backups, the pages and the daily run.
 
 ## Database and recovery
 
@@ -22,7 +22,13 @@ One image, pinned in `cluster/base/applications/value-screener/kustomization.yam
 `value-screener-web` (its init container runs `migrate`) and the CronJob `value-screener-daily`. Releases,
 rollback and the settings' meaning are described in the application's own `docs/deployment.md`.
 
-The CronJob is suspended until a run with every company loaded has been timed.
+## The daily run
+
+The CronJob starts at 07:30 Europe/Berlin and ends itself after 180 minutes. A full run with 1433 companies
+loaded took 68 minutes and 607 MiB at most (2027-01-01); each run adds up to 200 companies until all are
+loaded. Yahoo limits how much one session may ask, so the application starts a new one for every download of
+prices; if Yahoo refuses anyway, the run fails and the next one is the retry. A failed run keeps what earlier
+runs stored.
 
 ## Who may open it
 
