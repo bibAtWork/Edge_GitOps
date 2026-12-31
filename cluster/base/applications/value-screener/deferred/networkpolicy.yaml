@@ -55,3 +55,58 @@ spec:
         - ports:
             - port: "8333"
               protocol: TCP
+---
+# The daily job's egress is by host name, so Cilium's DNS proxy has to see the
+# namespace's lookups; allow-dns-egress leaves this namespace out for that.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: value-screener-dns-egress
+  namespace: value-screener
+spec:
+  endpointSelector: {}
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+          rules:
+            dns:
+              - matchPattern: "*"
+---
+# The sources of the daily run, as the application's deployment notes list them.
+# The pages ask nobody.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: value-screener-daily-sources
+  namespace: value-screener
+spec:
+  endpointSelector:
+    matchLabels:
+      app: value-screener-daily
+  egress:
+    - toFQDNs:
+        - matchName: img1.wsimg.com
+        - matchName: home.treasury.gov
+        - matchName: www.federalreserve.gov
+        - matchName: data-api.ecb.europa.eu
+        - matchName: query1.finance.yahoo.com
+        - matchName: query2.finance.yahoo.com
+        - matchName: fc.yahoo.com
+        - matchName: finance.yahoo.com
+        - matchName: guce.yahoo.com
+        - matchName: consent.yahoo.com
+        - matchName: www.amundietf.lu
+        - matchName: www.blackrock.com
+        - matchName: api.openfigi.com
+        - matchName: www.sec.gov
+        - matchName: data.sec.gov
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

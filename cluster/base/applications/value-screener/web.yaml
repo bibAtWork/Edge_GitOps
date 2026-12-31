@@ -1,0 +1,141 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: value-screener-web
+  annotations:
+    reloader.stakater.com/auto: 'true'
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: value-screener-web
+  template:
+    metadata:
+      labels:
+        app: value-screener-web
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      imagePullSecrets:
+      - name: ghcr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      # Only this one migrates: the migrations take no lock, so the daily job
+      # does not run them too.
+      - name: migrate
+        image: ghcr.io/bibatwork/value-screener
+        args:
+        - migrate
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: value-screener-pg-app
+              key: uri
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+      containers:
+      - name: web
+        image: ghcr.io/bibatwork/value-screener
+        args:
+        - serve
+        ports:
+        - name: http
+          containerPort: 8000
+        env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: value-screener-pg-app
+              key: uri
+        - name: VALUESCREENER_CONFIG
+          value: /config/value-screener.toml
+        # The pages ask nobody; they get the address only to keep it off the
+        # Data page.
+        - name: SEC_CONTACT_EMAIL
+          valueFrom:
+            secretKeyRef:
+              name: value-screener-settings
+              key: sec-contact-email
+        # The image starts four server processes, which use about 430 MiB
+        # together before there is any data.
+        resources:
+          requests:
+            cpu: 50m
+            memory: 448Mi
+          limits:
+            cpu: '1'
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        # TCP only: / reads the database, and an outage of that must not restart
+        # the pod that says what is wrong.
+        startupProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 2
+          failureThreshold: 30
+        livenessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 15
+        readinessProbe:
+          tcpSocket:
+            port: http
+          periodSeconds: 10
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: settings
+          mountPath: /config
+          readOnly: true
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: settings
+        secret:
+          secretName: value-screener-settings
+          items:
+          - key: value-screener.toml
+            path: value-screener.toml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: value-screener-web
+  labels:
+    app: value-screener-web
+spec:
+  type: ClusterIP
+  selector:
+    app: value-screener-web
+  ports:
+  - name: http
+    port: 8000
+    targetPort: http

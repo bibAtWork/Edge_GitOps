@@ -386,6 +386,8 @@ def check_private_app_secrets(profile, docs):
         ("sre-agent", "ghcr-pull"): ("kubernetes.io/dockerconfigjson", ".dockerconfigjson"),
         ("real-estate-screener", "ghcr-pull"):
             ("kubernetes.io/dockerconfigjson", ".dockerconfigjson"),
+        ("value-screener", "ghcr-pull"):
+            ("kubernetes.io/dockerconfigjson", ".dockerconfigjson"),
         ("lakehouse", "lakehouse-s3"): ("Opaque", "access_key_id"),
     }
     if any(d["kind"] == "Namespace" and d["metadata"]["name"] == "cao-sre" for d in docs):
@@ -401,7 +403,7 @@ def check_private_app_secrets(profile, docs):
         assert secret.get("sops", {}).get("age"), f"{profile}: Secret {identity} lacks age metadata"
 
     first = secrets[("sre-agent", "ghcr-pull")]
-    for namespace in ("real-estate-screener",):
+    for namespace in ("real-estate-screener", "value-screener"):
         other = secrets[(namespace, "ghcr-pull")]
         assert first["stringData"][".dockerconfigjson"] == other["stringData"][".dockerconfigjson"], \
             f"{profile}: private namespaces must use the same GHCR credential source"

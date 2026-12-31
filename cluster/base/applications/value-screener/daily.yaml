@@ -1,0 +1,85 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: value-screener-daily
+spec:
+  schedule: '30 7 * * *'
+  timeZone: Europe/Berlin
+  # Suspended until a run with every company loaded has been timed and the
+  # limits below have been set from it.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      # The next run is the retry.
+      backoffLimit: 0
+      # Five minutes above the run's own limit (daily_run.time_limit_minutes, 60).
+      activeDeadlineSeconds: 3900
+      template:
+        metadata:
+          labels:
+            app: value-screener-daily
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          imagePullSecrets:
+          - name: ghcr-pull
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+          - name: daily
+            image: ghcr.io/bibatwork/value-screener
+            args:
+            - daily
+            env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: value-screener-pg-app
+                  key: uri
+            - name: VALUESCREENER_CONFIG
+              value: /config/value-screener.toml
+            - name: SEC_CONTACT_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: value-screener-settings
+                  key: sec-contact-email
+            resources:
+              requests:
+                cpu: 250m
+                memory: 256Mi
+              limits:
+                cpu: '2'
+                memory: 2Gi
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                - ALL
+            volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: settings
+              mountPath: /config
+              readOnly: true
+          volumes:
+          - name: tmp
+            emptyDir:
+              sizeLimit: 512Mi
+          - name: settings
+            secret:
+              secretName: value-screener-settings
+              items:
+              - key: value-screener.toml
+                path: value-screener.toml
