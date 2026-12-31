@@ -169,9 +169,8 @@ data:
     lakehouse-db      1     select count(*) from runs
     lakehouse-db      1     select count(*) from event_logs
     lakehouse-db      1     select count(*) from asset_keys
-    # The application is not deployed yet, so there are no tables to count. Its
-    # deployment replaces these with checks of its schema.
-    value-screener-db 1     select count(*) from pg_database where datname = 'valuescreener' and pg_get_userbyid(datdba) = 'valuescreener'
+    value-screener-db 18    select count(*) from app.schema_version
+    value-screener-db 4     select count(*) from pg_namespace where nspname in ('app', 'screener', 'analyzer', 'advisor')
 
   # Derived data inside the datasets' volumes, left out on purpose. A cache that
   # can hold unique user state is not a cache; these cannot.

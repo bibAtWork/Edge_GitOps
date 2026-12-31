@@ -132,12 +132,10 @@ spec:
             set -eu
             S="drill-{{=sprig.trunc(8, workflow.uid)}}-pitr"
             q() { psql -h "$S-rw" -U postgres -d valuescreener -tA -v ON_ERROR_STOP=1 -c "$1" < /dev/null; }
-            # No tables to count before the application is deployed; its deployment
-            # adds that check here.
-            OWNER="$(q 'select pg_get_userbyid(datdba) from pg_database where datname = current_database()')"
-            echo "recovered value-screener: database owner=$OWNER (expected valuescreener)"
+            SCRIPTS="$(q 'select count(*) from app.schema_version')"
+            echo "recovered value-screener: database scripts applied=$SCRIPTS (minimum 18)"
             echo "server reports it is a primary after recovery: $(q 'select not pg_is_in_recovery()')"
-            [ "$OWNER" = valuescreener ]
+            [ "$SCRIPTS" -ge 18 ]
         env:
           - name: HOME
             value: /tmp

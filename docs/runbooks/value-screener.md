@@ -13,8 +13,26 @@ WAL it needs into restic, restores a scratch cluster and checks it; `promote-val
 validated point offsite. `drill-value-screener-pitr` recovers the live archive to a point in time once a
 month.
 
-Until the application is deployed the restore checks only prove that the database and its owner come
-back. Its deployment has to replace them with checks of its tables, in `recovery-policy` and in the drill.
+The restore checks count the applied database scripts and the four schemas. After creating the database
+anew, let the web pod's `migrate` run once before the first recovery point.
+
+## The application
+
+One image, pinned in `cluster/base/applications/value-screener/kustomization.yaml`: the web pod
+`value-screener-web` (its init container runs `migrate`) and the CronJob `value-screener-daily`. Releases,
+rollback and the settings' meaning are described in the application's own `docs/deployment.md`.
+
+The CronJob is suspended until a run with every company loaded has been timed. There is no route, so the
+pages are reached only with `kubectl port-forward -n value-screener svc/value-screener-web 8000`.
+
+A new host that a source needs has to be added to the `value-screener-daily-sources` network policy. A
+blocked one shows as a failed source; find the name in the Hubble drops of the job's pod.
+
+## The settings
+
+The Secret `value-screener-settings` holds `value-screener.toml` (the funds followed and any `[daily_run]`
+limits) and `sec-contact-email`, the address sent to the SEC. Change it with `sops` and the offline age key.
+If you raise `daily_run.time_limit_minutes`, raise the CronJob's `activeDeadlineSeconds` with it.
 
 ## The archive credential
 

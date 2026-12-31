@@ -27,6 +27,7 @@ spec:
         # Enforced by require-readonly-rootfs-initial-namespaces.
         - trivy-system
         - real-estate-screener
+        - value-screener
     resourceRules:
     - apiGroups:
       - ''
