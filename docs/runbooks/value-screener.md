@@ -22,8 +22,14 @@ One image, pinned in `cluster/base/applications/value-screener/kustomization.yam
 `value-screener-web` (its init container runs `migrate`) and the CronJob `value-screener-daily`. Releases,
 rollback and the settings' meaning are described in the application's own `docs/deployment.md`.
 
-The CronJob is suspended until a run with every company loaded has been timed. There is no route, so the
-pages are reached only with `kubectl port-forward -n value-screener svc/value-screener-web 8000`.
+The CronJob is suspended until a run with every company loaded has been timed.
+
+## Who may open it
+
+<https://value-screener.homelab.data-harness.org>, signed in through Keycloak with the operator or admin role. The application has no login
+of its own: the route's SecurityPolicy signs you in, and the host's entry in OPA's `admin_only_apps` refuses
+everybody else, the read-only role too. Removing either one opens the pages, and the data in them is for
+private use.
 
 A new host that a source needs has to be added to the `value-screener-daily-sources` network policy. A
 blocked one shows as a failed source; find the name in the Hubble drops of the job's pod.
