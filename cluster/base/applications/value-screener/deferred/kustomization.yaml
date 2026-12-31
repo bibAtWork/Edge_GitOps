@@ -4,3 +4,6 @@ resources:
 - postgres.yaml
 - objectstore.yaml
 - networkpolicy.yaml
+- oidc-secret-referencegrant.yaml
+- securitypolicy.yaml
+- route.yaml

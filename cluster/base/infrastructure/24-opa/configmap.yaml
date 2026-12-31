@@ -82,6 +82,7 @@ data:
         "sre-agent.homelab.data-harness.org",
         "cao-sre.homelab.data-harness.org",
         "screener.homelab.data-harness.org",
+        "value-screener.homelab.data-harness.org",
         "lakehouse.homelab.data-harness.org",
         "canary.homelab.data-harness.org",
         "hubble.homelab.data-harness.org",

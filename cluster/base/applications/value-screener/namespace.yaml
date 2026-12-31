@@ -4,6 +4,7 @@ metadata:
   name: value-screener
   labels:
     homelab.local/application: 'true'
+    homelab.local/gateway-access: 'true'
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
   annotations:
