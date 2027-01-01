@@ -61,7 +61,7 @@ configMapGenerator:
       - pr_publish.py=runtime/pr_publish.py
       - pr_gate.py=runtime/pr_gate.py
       - pr_queue.py=runtime/pr_queue.py
-      - pr_merge.py=runtime/pr_merge.py
+      - pr_ready.py=runtime/pr_ready.py
       - fredy_review.py=runtime/fredy_review.py
       - fredy_publish.py=runtime/fredy_publish.py
       - github_app.py=../cluster-maintainer/github_app.py

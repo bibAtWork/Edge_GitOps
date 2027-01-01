@@ -383,14 +383,12 @@ read, and must be installed on both repositories. Remove the Secret to go back
 to the token. To rotate the key, generate a new one in the app's settings, put it
 into `github-proposer-app-secret.yaml` with `sops`, then delete the old key there.
 
-Only private screener PRs can merge automatically. A second deterministic pass
-requires both the RCA's leading hypothesis and the author's tested fix to
-have numeric confidence at least 0.95, the exact recorded PR head and
-expected base, a diff of at most three
-files and 120 changed lines under `src/`, `test/`, or `web/`, and successful
-`tests / test` and `container` checks with no failed or pending checks. It
-then marks the draft ready and merges by squash with head-SHA matching.
-Public GitOps PRs and any other changes require human review. A green CI run
+The worker merges nothing: an agent may draft a fix, a person merges it. A
+second, deterministic pass only marks a private screener draft ready for review,
+once the PR head is the recorded one on the expected base, the diff is at most
+three files and 120 changed lines under `src/`, `test/` or `web/`, and the
+`tests / test` and `container` checks passed with none failed or pending. What
+the agents say about their own confidence is not used. A green CI run
 alone does not prove that production recovered; later observations remain the
 source of recovery evidence.
 
@@ -409,8 +407,8 @@ For a crew, use `incident_id` and the versioned handoff file as the boundary:
 1. Triage decides whether there is an active incident and records evidence.
 2. RCA rechecks the evidence, tests hypotheses, and produces a cause analysis.
 3. The PR member receives a completed RCA handoff and Git checkout in a
-   scheduled pod with no Kubernetes token. It may open a draft PR; the narrow
-   private-repository gate decides whether a high-confidence fix can merge.
+   scheduled pod with no Kubernetes token. It may open a draft PR; a person
+   merges it.
 
 The `config` Flux inventory includes this Kustomization. Keep its image digest
 pinned; a new build requires a digest update before Flux adopts it.

@@ -72,7 +72,6 @@ def record_pr(incident, repo, response, agent=None):
              "url": prs[0]["url"], "head_oid": prs[0]["headRefOid"],
              "handoff_sha256": hashlib.sha256((HANDOFFS / f"{incident}-rca.json").read_bytes()).hexdigest(),
              "agent_tests_passed": bool(agent and agent.get("tests_passed") is True),
-             "agent_fix_confidence": agent.get("fix_confidence", 0) if agent else 0,
              "state": "open"}
     STATE.mkdir(parents=True, exist_ok=True)
     path = STATE / f"{incident}.json"
