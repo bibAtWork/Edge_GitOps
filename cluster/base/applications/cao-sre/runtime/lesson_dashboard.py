@@ -169,7 +169,26 @@ def last_consolidation(home):
         return None
 
 
-def render(waiting, decided, ticked=None, consolidated=None):
+def _titles(names, limit=20):
+    text = " · ".join(describe(name)[0] for name in names[:limit])
+    return text + (f" · and {len(names) - limit} more" if len(names) > limit else "")
+
+
+def space_section(found, decided):
+    """How full each investigator's prompt is, and which approved lessons it misses."""
+    text = "## Space in the investigators' prompts\n\n"
+    for agent, label in AGENTS.items():
+        use = lessons.space(agent, found, decided)
+        count = f"{use['sent']} lesson{'' if use['sent'] == 1 else 's'}"
+        text += f"- {label}: {use['used']:,} of {lessons.PROMPT_BUDGET:,} characters, {count} sent\n"
+        if use["left_out"]:
+            text += f"  - **Left out for lack of space:** {_titles(use['left_out'])}\n"
+        if use["gone"]:
+            text += f"  - **Approved but no longer stored:** {_titles(use['gone'])}\n"
+    return text + "\n"
+
+
+def render(waiting, decided, ticked=None, consolidated=None, found=None):
     """The issue body. Only the ticks still waiting for their second run are ticked."""
     ticked = ticked or {}
     order = sorted(waiting, key=lambda item: item["lesson"])
@@ -178,6 +197,8 @@ def render(waiting, decided, ticked=None, consolidated=None):
             "undo. Only your own ticks count, and agents get only approved lessons.\n\n")
     if consolidated:
         body += f"The agent last looked for general rules to replace narrow lessons on {consolidated}.\n\n"
+    if found is not None:
+        body += space_section(found, decided)
     body += f"## Waiting for you ({len(order)})\n\n"
     shown = 0
     for item in order:
@@ -283,7 +304,7 @@ def run(dashboard, store, stored, owner=OWNER, app="", consolidated=None):
     held = {mark: actions for mark, actions in ticks.items() if mark not in confirmed}
     changed = apply(decided, confirmed, stored)
     waiting = lessons.waiting(stored, changed)
-    body = render(waiting, changed, held, consolidated)
+    body = render(waiting, changed, held, consolidated, stored)
     remember = {mark: sorted(actions) for mark, actions in held.items()}
     summary = f"{len(waiting)} lessons waiting" + (f", {len(held)} ticked once" if held else "")
     if not issue:
@@ -362,7 +383,7 @@ def main(arguments=None, store=None, connect=None):
     if options.preview:
         decided, _ = store.read()
         print(render(lessons.waiting(stored, decided), decided,
-                     consolidated=last_consolidation(lessons.HOME)))
+                     consolidated=last_consolidation(lessons.HOME), found=stored))
         return 0
     _, state = store.read()
     try:
