@@ -44,6 +44,11 @@ loginWithEmailAllowed: true
 verifyEmail: false
 resetPasswordAllowed: false
 
+# Sessions end after 5 days without use, and after 7 days in any case. The idle
+# limit applies to every application in the realm.
+ssoSessionIdleTimeout: 432000
+ssoSessionMaxLifespan: 604800
+
 # ── Brute force and password policy ──────────────────────────────────────────
 # bruteForceProtected is already true on the live realm, with failureFactor 30
 # and maxFailureWaitSeconds 900 -- read directly out of realm_attribute, since
