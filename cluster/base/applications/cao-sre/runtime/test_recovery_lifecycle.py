@@ -288,6 +288,7 @@ class LessonApprovalTests(unittest.TestCase):
         self.agent_lesson("Screener only.", agent="screener-rca-codex")
         brief = lessons.retrospect_brief(self.RCA, INFRA, self.home)
         self.assertIn("Leave out incident and session IDs", brief)
+        self.assertIn("replaces your standing instruction to cite the task label", brief)
         self.assertIn("- Check the state first.", brief)
         self.assertNotIn("Screener only.", brief)
         self.agent_lesson("Written during this run.", key="later")

@@ -27,7 +27,8 @@ WRITING_RULES = (
     " A lesson is for incidents that have not happened yet. Write it as one rule, 'When "
     "<situation>, <action>', in at most two sentences, naming a situation an investigator can "
     "recognise and a step to take. Leave out incident and session IDs, dates, times, measured "
-    "values and what happened in this run. Store none if the point holds only for this "
+    "values and what happened in this run; this replaces your standing instruction to cite "
+    "the task label. Store none if the point holds only for this "
     "incident, or if an existing lesson already says it in other words.")
 
 
