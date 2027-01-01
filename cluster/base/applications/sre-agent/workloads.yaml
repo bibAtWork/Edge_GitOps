@@ -175,7 +175,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
       - name: api
-        image: ghcr.io/bibatwork/sre-agent-api:v1.0.23@sha256:bc0e8dbf2342812c32f13f2e0075952eb720d112a23920e07a06fb648f8d8ec7
+        image: ghcr.io/bibatwork/sre-agent-api:v1.0.24@sha256:56db33a71e23687e18b14f23f6fac15d8af27bd1cc1a1dbe5d04af1457c886bc
         ports:
         - name: api
           containerPort: 8080
@@ -262,7 +262,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
       - name: worker
-        image: ghcr.io/bibatwork/sre-agent-holmes:v1.0.23@sha256:1d9bc4bed3a3b5a7fd7ab2fb2cd9e7ef32e8b829ea54c319ccd79b16b099ffcc
+        image: ghcr.io/bibatwork/sre-agent-holmes:v1.0.24@sha256:cafa3a1ff8bc67b572afe6e2ca6c7ce2ab846912cedaf3ffd6055a678e692158
         envFrom:
         - configMapRef:
             name: agent-config
@@ -353,7 +353,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
       - name: worker
-        image: ghcr.io/bibatwork/sre-agent-opencode:v1.0.23@sha256:2307528e14cb02a266247fb36759778929a3a7015355f8f5655f692355d7e27f
+        image: ghcr.io/bibatwork/sre-agent-opencode:v1.0.24@sha256:4c19d51aae413b0355b031a65ee0bf865c9243bf62beaf8214458b4db2807365
         envFrom:
         - configMapRef:
             name: agent-config
@@ -440,7 +440,7 @@ spec:
             runAsGroup: 10001
           containers:
           - name: trigger
-            image: ghcr.io/bibatwork/sre-agent-api:v1.0.23@sha256:bc0e8dbf2342812c32f13f2e0075952eb720d112a23920e07a06fb648f8d8ec7
+            image: ghcr.io/bibatwork/sre-agent-api:v1.0.24@sha256:56db33a71e23687e18b14f23f6fac15d8af27bd1cc1a1dbe5d04af1457c886bc
             command:
             - python
             - -c
