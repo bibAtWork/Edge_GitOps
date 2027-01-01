@@ -554,7 +554,7 @@ alerting:
                 datasourceUid: victoriametrics
                 model:
                   expr: >-
-                    sum by (namespace, job_name) ((kube_job_status_failed{reason!=""} > 0)
+                    sum by (namespace, job_name) ((kube_job_status_failed{reason!="", namespace!="value-screener"} > 0)
                     and on (namespace, job_name) (time() - kube_job_created < 86400))
                   instant: true
                   range: false

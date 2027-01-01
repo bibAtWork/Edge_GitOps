@@ -61,10 +61,77 @@ alerting:
                 namespace. The runbook is docs/runbooks/value-screener.md.
             labels:
               severity: warning
+              application: value-screener
+              dataset: value-screener-daily
             notification_settings:
-              receiver: Telegram
+              receiver: Telegram + CAO
               group_by: [alertname]
               group_wait: 1m
               group_interval: 10m
-              repeat_interval: 12h
+              repeat_interval: 6h
+            isPaused: false
+          # Everything else that breaks in value-screener, so that the CAO investigator sees it.
+          # WorkloadBroken and RecentFailedJobs leave this namespace out: one problem, one message.
+          # A failed Job counts for two days after it was created, not one hour as in
+          # homelab:broken, because the daily run can take most of a day before it fails.
+          - uid: value-screener-broken
+            title: ApplicationBroken
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    max by (application, dataset, signal) (label_replace(label_replace(
+                      homelab:broken{namespace="value-screener", signal!="job-failed"}
+                      or label_replace(label_replace(
+                        max by (namespace, job_name) (kube_job_status_failed{namespace="value-screener", reason!=""} > 0)
+                        and on (namespace, job_name) (time() - kube_job_created{namespace="value-screener"} < 172800),
+                        "target", "$1", "job_name", "(.*)"), "signal", "job-failed", "namespace", ".*"),
+                      "application", "$1", "namespace", "(.*)"),
+                      "dataset", "$1", "target", "(.*?)(-[a-z0-9]{6,10}-[a-z0-9]{5}|-[0-9]{6,}(-[a-z0-9]{5})?)?"))
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 5m
+            annotations:
+              summary: >-
+                {{ "{{" }} $labels.application }}/{{ "{{" }} $labels.dataset }} is {{ "{{" }} $labels.signal }}
+              description: >-
+                Check the named pod, job or function check. CAO investigates it; the runbook is
+                docs/runbooks/value-screener.md.
+            labels:
+              severity: warning
+            notification_settings:
+              receiver: Telegram + CAO
+              group_by: [alertname]
+              group_wait: 1m
+              group_interval: 10m
+              repeat_interval: 6h
             isPaused: false

@@ -4,11 +4,13 @@ import datetime as dt
 import argparse
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
-from alert_webhook import INFRA
+from alert_webhook import APP_ALERTS, APPLICATIONS, INFRA
 from recovery_evidence import RULES, archive_data, latest_workflow, match_failure, metric_query, workflow_status
 from screener_context import kube_get, now, stamp
 
@@ -26,8 +28,23 @@ TARGETS = {
 }
 
 
+def namespace_for(alert):
+    if alert["alertname"] not in APP_ALERTS:
+        return TARGETS[alert["alertname"]][0]
+    application = alert.get("application", "")
+    if application not in APPLICATIONS:
+        raise ValueError("Application alert has no known application")
+    return application
+
+
 def queries_for(alert):
     name = alert["alertname"]
+    if name in APP_ALERTS:
+        namespace = namespace_for(alert)
+        return ((f"/api/v1/namespaces/{namespace}/pods?limit=50", "pods"),
+                (f"/apis/batch/v1/namespaces/{namespace}/jobs?limit=30", "jobs"),
+                (f"/apis/batch/v1/namespaces/{namespace}/cronjobs", "cronjobs"),
+                (f"/apis/apps/v1/namespaces/{namespace}/deployments", "deployments"))
     if name in ("RecoveryPointStale", "RecoveryOffsiteStale"):
         application = alert.get("application", "")
         if not application or not all(c.isalnum() or c in "-_" for c in application):
@@ -51,9 +68,65 @@ def slim_status(kind, status):
                                       "storageAvailable": disk.get("storageAvailable"),
                                       "storageMaximum": disk.get("storageMaximum")}
                                for name, disk in list(disks.items())[:12]}}
-    return {key: status.get(key) for key in ("phase", "succeeded", "failed",
-                                            "active", "startTime", "completionTime",
-                                            "startedAt", "finishedAt") if key in status}
+    slim = {key: status.get(key) for key in ("phase", "succeeded", "failed",
+                                             "active", "startTime", "completionTime",
+                                             "startedAt", "finishedAt", "replicas",
+                                             "availableReplicas", "lastScheduleTime",
+                                             "lastSuccessfulTime") if key in status}
+    if kind == "pods" and status.get("containerStatuses"):
+        slim["containers"] = [container_state(item) for item in status["containerStatuses"][:6]]
+    return slim
+
+
+def container_state(container):
+    """Why a container stopped: reason and exit code, never the message."""
+    result = {"name": container.get("name"), "ready": container.get("ready"),
+              "restarts": container.get("restartCount", 0)}
+    for field, label in (("state", "now"), ("lastState", "before")):
+        for kind, detail in (container.get(field) or {}).items():
+            result[label] = {"state": kind, "reason": detail.get("reason"),
+                             "exit_code": detail.get("exitCode")}
+    return result
+
+
+FRAME = re.compile(r'File "([^"\n]{1,200})", line ([0-9]{1,7}), in ([\w<>]{1,80})')
+EXCEPTION = re.compile(r"(?m)^((?:[A-Za-z_]\w*\.)*[A-Z]\w*(?:Error|Exception|Exit|Interrupt|Timeout))(?=:|\s*$)")
+
+
+def error_summary(log):
+    """Where the code failed and with which kind of error. No message text leaves the log."""
+    return {"traceback_frames": [f"{path}:{line} in {function}"
+                                 for path, line, function in FRAME.findall(log)[-8:]],
+            "exception_types": dict(Counter(EXCEPTION.findall(log)).most_common(6)),
+            "error_level_lines": len(re.findall(r"\b(?:ERROR|CRITICAL)\b", log))}
+
+
+def failing_containers(pods):
+    """The containers worth reading: failed or restarted ones first, newest first, at most three."""
+    failing = []
+    for pod in sorted(pods, key=lambda item: item.get("created") or "", reverse=True):
+        for container in pod["status"].get("containers", []):
+            now_state = container.get("now", {})
+            if (container["restarts"] or pod["status"].get("phase") == "Failed"
+                    or (now_state.get("state") == "waiting" and now_state.get("reason"))):
+                failing.append((pod["name"], container["name"], container["restarts"]))
+    return failing[:3]
+
+
+def log_evidence(namespace, pods, receipts):
+    result = []
+    for pod, container, restarts in failing_containers(pods):
+        query = urllib.parse.urlencode({"container": container, "tailLines": 200, "limitBytes": 64000,
+                                        **({"previous": "true"} if restarts else {})})
+        entry = {"pod": pod, "container": container}
+        try:
+            entry.update(error_summary(kube_get(
+                f"/api/v1/namespaces/{namespace}/pods/{urllib.parse.quote(pod)}/log?{query}",
+                raw=True, receipts=receipts)))
+        except (OSError, ValueError, RuntimeError) as exc:
+            entry["observer_error"] = type(exc).__name__
+        result.append(entry)
+    return result
 
 
 def rejected_hosts(receipts):
@@ -75,7 +148,7 @@ def collect(alert, archive=None):
     name = alert.get("alertname")
     if name not in INFRA:
         raise ValueError("Unsupported infrastructure alert")
-    namespace, _ = TARGETS[name]
+    namespace = namespace_for(alert)
     queries = queries_for(alert)
     receipts, resources = [], {}
     if name in RULES and archive is None:
@@ -121,6 +194,8 @@ def collect(alert, archive=None):
                 + ',reason="OOMKilled"} == 1)[48h:5m]))')
         oom = metric_query(expr, at, receipts, "daemon_oom_at").get("daemon_oom_at")
         packet["daemon_oom_at"] = oom if oom and at - 172800 <= oom <= at else None
+    if name in APP_ALERTS:
+        packet["error_summary"] = log_evidence(namespace, resources.get("pods", []), receipts)
     if name == "PaperlessUnavailable":
         failures = metric_query(
             'sum(increase(prober_probe_total{namespace="paperless",container="paperless-ngx",'
@@ -145,9 +220,9 @@ def validate_packet(path, incident_id=None, max_age_seconds=None):
     packet = json.loads(Path(path).read_text(encoding="utf-8"))
     alert = packet.get("alert", {})
     name = alert.get("alertname")
-    if packet.get("schema_version") != 1 or name not in TARGETS:
+    if packet.get("schema_version") != 1 or name not in INFRA:
         raise ValueError("Unexpected infrastructure packet schema or alert")
-    namespace, _ = TARGETS[name]
+    namespace = namespace_for(alert)
     queries = queries_for(alert)
     if packet.get("namespace") != namespace:
         raise ValueError("Alert and namespace disagree")

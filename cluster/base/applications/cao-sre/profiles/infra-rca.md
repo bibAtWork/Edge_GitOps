@@ -37,6 +37,11 @@ explain why that remedy was insufficient before proposing it again.
 Set `root_cause_confirmed` only when you name the cause with evidence: the
 crew later checks whether the alert stays resolved and reports the result.
 
+An application alert's packet carries `error_summary`: the code lines and
+error types of failed containers, without message text. Name the file and line
+when they explain the failure. Application code lives in its own repository, so
+a defect there is not a GitOps defect: leave `pr_candidate` false.
+
 For Paperless, correlate probe failures and DisallowedHost counts over the
 same 30 minutes. Check the probe Host against the public URL before confirming
 a mismatch. For stale Gold, compare daemon_oom_at with the last publication.

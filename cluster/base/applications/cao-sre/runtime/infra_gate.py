@@ -9,7 +9,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from alert_webhook import INFRA, active_alerts, read_state
+from alert_webhook import APP_ALERTS, INFRA, active_alerts, read_state
 from crew_controller import QUEUE, enqueue
 from gate import decision
 from infra_context import collect, write_packet
@@ -21,6 +21,11 @@ STATUS = Path(os.environ.get("CAO_INFRA_GATE_STATUS", "/home/cao/infra-gate-stat
 
 
 def episode(packet, event_id, started):
+    alert = packet.get("alert", {})
+    if alert.get("alertname") in APP_ALERTS:
+        # One application failing in several ways within an hour is one incident.
+        window = int(started) - int(started) % 3600
+        return f"app:{alert['application']}:{window}", window
     failure = packet["recovery_failure"]
     if failure:
         at = epoch(failure["at"])
@@ -34,17 +39,18 @@ def build_signals(firing, timestamp, bindings=None):
     alerts = [(key, alert) for key, alert in sorted(firing.items()) if alert["alertname"] in INFRA]
     archive_receipts = []
     archive = archive_data(archive_receipts) if any(a["alertname"] in RULES for _, a in alerts) else {}
-    # Recovery datasets in an application share workflow and archive queries.
+    # Alerts of one application share their queries.
+    shared = set(RULES) | APP_ALERTS
     scopes = {}
     for key, alert in alerts:
-        scope = (alert["alertname"], alert["application"]) if alert["alertname"] in RULES else (key,)
+        scope = (alert["alertname"], alert["application"]) if alert["alertname"] in shared else (key,)
         scopes.setdefault(scope, alert)
     with ThreadPoolExecutor(max_workers=8) as pool:
         pending = {scope: pool.submit(collect, alert, archive) for scope, alert in scopes.items()}
         observed = {scope: future.result() for scope, future in pending.items()}
     groups = {}
     for key, alert in alerts:
-        scope = (alert["alertname"], alert["application"]) if alert["alertname"] in RULES else (key,)
+        scope = (alert["alertname"], alert["application"]) if alert["alertname"] in shared else (key,)
         packet = observed[scope]
         # Match the workflow separately when datasets first fired on different dates.
         started = alert.get("starts_at") or alert.get("first_seen_at") or alert.get("updated_at") or timestamp

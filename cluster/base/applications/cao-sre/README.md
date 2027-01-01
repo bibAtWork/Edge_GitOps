@@ -90,6 +90,18 @@ No agent can mutate production; a proposed change still needs operator review.
 The infrastructure gate and screener gate share a single-run controller, so
 simultaneous incidents queue instead of launching parallel investigators.
 
+### Application alerts
+
+value-screener's alerts go to Telegram and the webhook too: `ValueScreenerRunMissing`
+and `ApplicationBroken`, which covers a failed job, a broken pod and a failed
+function check. The infrastructure gate makes one incident of what starts within
+the same hour. Its packet holds the state of pods, jobs, CronJobs and deployments
+and, for a failed or restarted container, the code lines and error types from its
+log. Message text stays in the log. To add an application, add its namespace to
+`APPLICATIONS` in `alert_webhook.py`, a reader Role in `access.yaml` and an
+`ApplicationBroken` rule, and leave it out of `WorkloadBroken` and
+`RecentFailedJobs`.
+
 ### Fredy upstream review
 
 CAO runs `fredy-review` daily at 05:15 UTC. The gate checks the latest stable

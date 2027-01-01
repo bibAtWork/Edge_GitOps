@@ -2,12 +2,13 @@
 
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from alert_webhook import active_alerts, apply_notification
+from alert_webhook import ALLOWED, active_alerts, apply_notification
 from crew_controller import packet_validator
 from gate import decision
-from infra_context import collect, queries_for, validate_packet
+from infra_context import collect, failing_containers, queries_for, validate_packet
 
 
 class InfraAlertTests(unittest.TestCase):
@@ -90,6 +91,74 @@ class InfraAlertTests(unittest.TestCase):
             path_type.return_value.read_text.return_value = json.dumps(packet)
             self.assertEqual(validate_packet("packet.json", packet["incident_id"]), packet)
         self.assertIs(packet_validator(packet["incident_id"]), validate_packet)
+
+
+class ApplicationAlertTests(unittest.TestCase):
+    def notice(self, application="value-screener", dataset="value-screener-web", name="ApplicationBroken"):
+        return {"alerts": [{"status": "firing", "fingerprint": dataset,
+                            "labels": {"alertname": name, "application": application,
+                                       "dataset": dataset}}]}
+
+    def test_unknown_application_is_dropped_at_the_webhook(self):
+        self.assertEqual(apply_notification({}, self.notice(application="paperless"), 100), {})
+        self.assertEqual(len(apply_notification({}, self.notice(), 100)), 1)
+
+    def test_packet_has_code_locations_and_no_message_text(self):
+        log = ('Traceback (most recent call last):\n'
+               '  File "/app/src/valuescreener/load.py", line 41, in fetch\n'
+               '    call()\n'
+               'valuescreener.errors.SourceError: token for person@example.org refused\n'
+               '2027-01-01 ERROR load failed for person@example.org\n')
+        pods = {"items": [{"metadata": {"name": "value-screener-web-1", "creationTimestamp": "2027-01-01T00:00:00Z"},
+                           "status": {"phase": "Running", "containerStatuses": [{
+                               "name": "web", "restartCount": 2, "ready": True,
+                               "lastState": {"terminated": {"reason": "Error", "exitCode": 1,
+                                                            "message": "person@example.org"}}}]}}]}
+        paths = []
+
+        def get(path, raw=False, receipts=None, max_bytes=0):
+            paths.append(path)
+            receipts.append({"method": "GET", "target": path, "status": 200})
+            if raw:
+                return log
+            return pods if "/pods?" in path else {"items": []}
+
+        alert = next(iter(apply_notification({}, self.notice(), 100).values()))
+        with patch("infra_context.kube_get", side_effect=get):
+            packet = collect(alert)
+        self.assertEqual(packet["namespace"], "value-screener")
+        evidence = packet["error_summary"][0]
+        self.assertEqual(evidence["traceback_frames"], ["/app/src/valuescreener/load.py:41 in fetch"])
+        self.assertEqual(evidence["exception_types"], {"valuescreener.errors.SourceError": 1})
+        self.assertEqual(evidence["error_level_lines"], 1)
+        self.assertIn("previous=true", paths[-1])
+        self.assertNotIn("person@example.org", json.dumps(packet))
+
+    def test_healthy_pods_are_not_read(self):
+        healthy = [{"name": "web", "status": {"phase": "Running", "containers": [
+            {"name": "web", "restarts": 0, "now": {"state": "running", "reason": None}}]}}]
+        self.assertEqual(failing_containers(healthy), [])
+
+    def test_one_application_is_one_incident(self):
+        from infra_gate import episode
+        packet = {"alert": {"alertname": "ApplicationBroken", "application": "value-screener"},
+                  "recovery_failure": None}
+        first, second = episode(packet, "a", 7300), episode(packet, "b", 7900)
+        self.assertEqual(first, second)
+        self.assertEqual(first, ("app:value-screener:7200", 7200))
+
+    def test_every_alert_routed_to_cao_is_accepted_by_the_webhook(self):
+        rules = Path(__file__).resolve().parents[3] / "infrastructure/04-grafana/alerting"
+        routed = set()
+        for path in rules.glob("rules-*.yaml"):
+            title = None
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip().startswith("title:"):
+                    title = line.split(":", 1)[1].strip()
+                elif line.strip() == "receiver: Telegram + CAO":
+                    routed.add(title)
+        self.assertTrue({"ApplicationBroken", "ValueScreenerRunMissing"} <= routed)
+        self.assertEqual(routed - ALLOWED, set())
 
 
 class InfraVerificationTests(unittest.TestCase):
