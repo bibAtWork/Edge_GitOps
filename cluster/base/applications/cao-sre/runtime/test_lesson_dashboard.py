@@ -322,6 +322,19 @@ class DashboardTests(unittest.TestCase):
         for line in body.splitlines():
             self.assertNotRegex(line, r"^\s*[-*+] \[[xX]\]")
 
+    def test_the_issue_says_when_the_agent_last_looked_for_general_rules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.assertIsNone(board.last_consolidation(home))
+            for junk in ('{"ranAt": "<!-- approve -->"}', "[]", '{"ranAt": 1e30}'):
+                (home / "consolidation.json").write_text(junk, encoding="utf-8")
+                self.assertIsNone(board.last_consolidation(home), junk)
+            (home / "consolidation.json").write_text('{"ranAt": 1798808400}', encoding="utf-8")
+            day = board.last_consolidation(home)
+        self.assertEqual(day, "2027-01-01")
+        self.assertIn(f"narrow lessons on {day}.", board.render([], {"approved": {}, "denied": {}},
+                                                               consolidated=day))
+
     def test_new_lessons_are_announced_once(self):
         self.assertEqual(self.github.comments, [])
         self.stored["global/radius"] = [(STAMP, "The radius is wider.")]

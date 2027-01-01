@@ -31,6 +31,7 @@ cao install /home/cao/agent-profiles/fredy-review-codex.md
 cao install retrospector --provider opencode_cli
 install -m 0644 /config/screener_crew.py /home/cao/.aws/cli-agent-orchestrator/workflows/screener_crew.py
 install -m 0644 /config/infra_crew.py /home/cao/.aws/cli-agent-orchestrator/workflows/infra_crew.py
+install -m 0644 /config/lesson_consolidation.py /home/cao/.aws/cli-agent-orchestrator/workflows/lesson_consolidation.py
 install -m 0644 /config/screener-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-monitor.md
 install -m 0644 /config/infra-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
 install -m 0644 /config/fredy-review.md /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
@@ -62,6 +63,7 @@ until cao schedule list >/dev/null 2>&1; do
 done
 cao workflow validate /home/cao/.aws/cli-agent-orchestrator/workflows/screener_crew.py
 cao workflow validate /home/cao/.aws/cli-agent-orchestrator/workflows/infra_crew.py
+cao workflow validate /home/cao/.aws/cli-agent-orchestrator/workflows/lesson_consolidation.py
 cao schedule remove screener-monitor >/dev/null 2>&1 || true
 cao schedule add /home/cao/.aws/cli-agent-orchestrator/flows/screener-monitor.md
 cao schedule remove infra-monitor >/dev/null 2>&1 || true

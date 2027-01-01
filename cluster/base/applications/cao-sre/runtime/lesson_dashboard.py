@@ -20,6 +20,7 @@ import json
 import os
 import re
 import ssl
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -159,14 +160,25 @@ def _entry(item, ticked):
             f"<details><summary>Full text</summary><blockquote>{text}</blockquote></details>\n\n")
 
 
-def render(waiting, decided, ticked=None):
+def last_consolidation(home):
+    """The day the retrospector was last asked for general rules, if it ever was."""
+    try:
+        ran = json.loads((home / "consolidation.json").read_text(encoding="utf-8"))["ranAt"]
+        return datetime.fromtimestamp(int(ran), timezone.utc).date().isoformat()
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def render(waiting, decided, ticked=None, consolidated=None):
     """The issue body. Only the ticks still waiting for their second run are ticked."""
     ticked = ticked or {}
     order = sorted(waiting, key=lambda item: item["lesson"])
     body = ("Tick a box to decide. It counts once two runs in a row have seen it, after 15 to "
             "30 minutes, and the lesson then moves to the archive. Untick it before that to "
-            "undo. Only your own ticks count, and agents get only approved lessons.\n\n"
-            f"## Waiting for you ({len(order)})\n\n")
+            "undo. Only your own ticks count, and agents get only approved lessons.\n\n")
+    if consolidated:
+        body += f"The agent last looked for general rules to replace narrow lessons on {consolidated}.\n\n"
+    body += f"## Waiting for you ({len(order)})\n\n"
     shown = 0
     for item in order:
         entry = _entry(item, ticked)
@@ -255,7 +267,7 @@ class Dashboard:
                      {"id": issue_id, "body": text})
 
 
-def run(dashboard, store, stored, owner=OWNER, app=""):
+def run(dashboard, store, stored, owner=OWNER, app="", consolidated=None):
     """Take over the confirmed ticks, then bring the issue up to date. Returns what happened."""
     decided, state = store.read()
     issue = dashboard.read(state["issue"]) if state.get("issue") else None
@@ -271,7 +283,7 @@ def run(dashboard, store, stored, owner=OWNER, app=""):
     held = {mark: actions for mark, actions in ticks.items() if mark not in confirmed}
     changed = apply(decided, confirmed, stored)
     waiting = lessons.waiting(stored, changed)
-    body = render(waiting, changed, held)
+    body = render(waiting, changed, held, consolidated)
     remember = {mark: sorted(actions) for mark, actions in held.items()}
     summary = f"{len(waiting)} lessons waiting" + (f", {len(held)} ticked once" if held else "")
     if not issue:
@@ -349,7 +361,8 @@ def main(arguments=None, store=None, connect=None):
     stored = lessons.stored()
     if options.preview:
         decided, _ = store.read()
-        print(render(lessons.waiting(stored, decided), decided))
+        print(render(lessons.waiting(stored, decided), decided,
+                     consolidated=last_consolidation(lessons.HOME)))
         return 0
     _, state = store.read()
     try:
@@ -361,7 +374,8 @@ def main(arguments=None, store=None, connect=None):
                 print("No GitHub App is mounted")
                 return 1
             dashboard, app = Dashboard(graphql_client(installation.token)), installation.slug
-        print(run(dashboard, store, stored, app=app))
+        print(run(dashboard, store, stored, app=app,
+                  consolidated=last_consolidation(lessons.HOME)))
     except (github_app.AppError, GraphQLError) as exc:
         # Until the first issue exists, a missing grant is a step left to do, not a failure.
         if state.get("issue") or not not_set_up(exc):
