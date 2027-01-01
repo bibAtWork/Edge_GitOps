@@ -8,7 +8,7 @@ spec:
   url: https://github.com/bibAtWork/lakehouse
   ref:
     branch: main
-    commit: c04b9d3ab13a5c47b38e53a98cbc1458987d2192
+    commit: d19fe2cd9b2e48131f46cf7acfd3b8cb2bc2b9b2
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
