@@ -168,6 +168,10 @@ to 30 minutes later; untick it before that to undo a misclick. The lesson then
 moves to the issue's archive, where `take back` returns it to the waiting list. A rewritten lesson counts as a new
 one.
 
+The retrospector is told to write a lesson as a general rule without incident
+IDs, dates or values, and is shown the stored lessons so it does not repeat them.
+This is an instruction to a model, not a check: the approval is what decides.
+
 The `cao-lesson-dashboard` CronJob rewrites the issue every 15 minutes. No agent
 runs in it. It takes over a tick only if every change to the issue since it last
 wrote it was made by the maintainer, keeps a box ticked only after it has seen

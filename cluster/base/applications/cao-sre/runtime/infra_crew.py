@@ -10,6 +10,7 @@ sys.path.insert(0, "/config")
 from infra_context import validate_packet
 from crew_handoff import RETROSPECT_TIMEOUT, RUN_DEADLINE, paths, run_stage
 from native_learning import report_outcome
+from lessons import retrospect_brief
 from recovery import register
 
 INPUTS = {"incident_id": {"type": "string", "required": True},
@@ -41,7 +42,8 @@ if remaining > 0:
          f"Review native CAO outcomes for session {incident_id}, workflow infra_crew, "
          "agent infra-rca-codex. Store at most one reusable, evidence-based lesson if it "
          "changes future investigation methods; otherwise store none. Do not read "
-         "incident files, logs, secrets, or production resources.",
+         "incident files, logs, secrets, or production resources."
+         + retrospect_brief("infra-rca-codex", incident_id),
          recovery="idempotent", step_id="retrospect", timeout=remaining)
 emit_output({"incident_id": incident_id, "triage_handoff": str(triage),
              "rca_handoff": str(rca_path), "pr_stage": "requires_operator"})

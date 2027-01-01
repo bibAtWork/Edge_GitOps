@@ -10,6 +10,7 @@ sys.path.insert(0, "/config")
 from crew_handoff import RETROSPECT_TIMEOUT, RUN_DEADLINE, paths, run_stage
 from screener_context import validate_packet
 from native_learning import report_outcome
+from lessons import retrospect_brief
 from recovery import register
 
 INPUTS = {
@@ -47,7 +48,8 @@ if remaining > 0:
          "agent screener-rca-codex. Store at most one reusable, evidence-based lesson for "
          "screener-rca-codex if it changes future investigation methods; otherwise store none. "
          "Do not claim that a proposed fix worked before later recovery observations. "
-         "Do not read incident files, logs, secrets, or production resources.",
+         "Do not read incident files, logs, secrets, or production resources."
+         + retrospect_brief("screener-rca-codex", incident_id),
          recovery="idempotent", step_id="retrospect", timeout=remaining)
 emit_output({"incident_id": incident_id, "triage_handoff": str(triage_path),
              "rca_handoff": str(rca_path), "pr_stage": "requires_operator"})
