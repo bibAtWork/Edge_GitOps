@@ -54,13 +54,15 @@ def plain(value):
 
 
 def describe(name):
-    """A lesson's title and who gets it."""
+    """A lesson's title and the agent it affects."""
     parts = name.split("/")
     if parts[0] == "agent":
-        who = AGENTS.get(parts[1], f"{parts[1]}, which the crews do not use")
+        agent = plain(parts[1])
+        who = (f"{AGENTS[parts[1]]} ({agent})" if parts[1] in AGENTS
+               else f"{agent} (the crews do not use it)")
     else:
-        who = "note for every agent" if parts[0] == "global" else "project note"
-    return plain(parts[-1].replace("-", " ")), plain(who)
+        who = "all agents" if parts[0] == "global" else "all agents (project note)"
+    return plain(parts[-1].replace("-", " ")), who
 
 
 def parse(body):
@@ -114,7 +116,7 @@ def _entry(item, ticked):
     title, who = describe(item["lesson"])
     text = "<br>".join(html.escape(line) for line in lessons.redact(item["text"]).splitlines())
     mark = item["fingerprint"]
-    return (f"### {title}\n{who} · {plain(item['written'][:10])}\n\n"
+    return (f"### {title}\n**Agent:** {who}\n**Written:** {plain(item['written'][:10])}\n\n"
             f"{_box('approve', mark, ticked)}{_box('reject', mark, ticked)}\n"
             # One line of escaped HTML: nothing an agent wrote can become a box.
             f"<details><summary>Full text</summary><blockquote>{text}</blockquote></details>\n\n")
@@ -143,7 +145,7 @@ def render(waiting, decided, ticked=None):
         body += f"<details><summary>{heading} ({len(rows)})</summary>\n\n"
         for index, (name, mark) in enumerate(rows):
             title, who = describe(name)
-            row = _box("revoke", mark, ticked, f"take back · {title} ({who})")
+            row = _box("revoke", mark, ticked, f"take back · {title} · agent: {who}")
             if len(body) + len(row) > BODY_LIMIT:
                 body += f"{len(rows) - index} more are not shown.\n"
                 break
