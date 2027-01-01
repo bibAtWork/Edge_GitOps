@@ -30,6 +30,9 @@ loaded. Yahoo limits how much one session may ask, so the application starts a n
 prices; if Yahoo refuses anyway, the run fails and the next one is the retry. A failed run keeps what earlier
 runs stored.
 
+A failed run is reported like any failed Job. `ValueScreenerRunMissing` fires after 26 hours without a
+successful run, and the function check asks the web pod's `/health` every minute.
+
 ## Who may open it
 
 <https://value-screener.homelab.data-harness.org>, signed in through Keycloak with the operator or admin role. The application has no login

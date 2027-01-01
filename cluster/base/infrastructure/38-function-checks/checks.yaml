@@ -264,3 +264,40 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMProbe
+metadata:
+  name: check-value-screener
+  namespace: monitoring
+spec:
+  module: http_2xx
+  interval: 60s
+  vmProberSpec:
+    url: blackbox-exporter.monitoring.svc:9115
+  targets:
+    staticConfig:
+      targets: [http://value-screener-web.value-screener.svc:8000/health]
+      labels:
+        homelab_check: "true"
+        app: value-screener
+        target_namespace: value-screener
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-function-check
+  namespace: value-screener
+spec:
+  endpointSelector:
+    matchLabels:
+      app: value-screener-web
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: blackbox-exporter
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

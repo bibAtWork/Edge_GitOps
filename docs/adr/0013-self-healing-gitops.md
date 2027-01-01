@@ -65,7 +65,7 @@ flowchart LR
 | Cluster health before and after, revert or hold | implemented |
 | Sensors, heartbeat and one generic alert | implemented |
 | Component catalog | implemented |
-| Function checks (HTTP) for seven applications | implemented |
+| Function checks (HTTP) for eight applications | implemented |
 | Merge gate reads `homelab:broken` | implemented in report mode (`MAINTAINER_SIGNALS=report`) |
 | Enforcing that gate, with a soak time per component | after the report mode has been judged |
 | Login, upload and search checks | needs test users |
