@@ -2,9 +2,10 @@
 """Only lessons the maintainer approved reach an investigating agent.
 
 Agents write what they learned into CAO's memory, and nothing there is trusted.
-Approvals and denials are listed by fingerprint in Git, which no agent in the pod
-can change, and only an approved text is added to a crew's prompt. Run this file
-in the pod to print the lessons that still wait for a decision.
+Approvals and denials are listed by fingerprint in a ConfigMap that only the
+lesson dashboard may change and that is mounted read-only here, and only an
+approved text is added to a crew's prompt. Run this file in the pod to print the
+lessons that still wait for a decision.
 """
 
 import hashlib
@@ -18,7 +19,7 @@ from pathlib import Path
 from screener_context import redact
 
 HOME = Path(os.environ.get("CAO_CREW_ROOT", "/home/cao"))
-DECISIONS = Path(os.environ.get("CAO_LESSON_DECISIONS", "/config/lesson-decisions.json"))
+DECISIONS = Path(os.environ.get("CAO_LESSON_DECISIONS", "/decisions/lesson-decisions.json"))
 MEMORY_URL = "http://127.0.0.1:9889/memory/"
 HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)[ \t]*$", re.M)
 PROMPT_BUDGET = 8000
@@ -63,7 +64,8 @@ def stored(home=HOME):
     topics = [("/".join(path.relative_to(held).parts)[:-3], path) for path in sorted(held.rglob("*.md"))]
     topics += [(_memory_name(path.relative_to(memory).parts), path) for path in sorted(memory.rglob("*.md"))]
     for name, path in topics:
-        if name:
+        # Agents write here. A link must not make a reader open a file from elsewhere.
+        if name and not path.is_symlink() and path.resolve().is_relative_to(home.resolve()):
             found.setdefault(name, []).extend(entries(path.read_text(encoding="utf-8")))
     return found
 
@@ -79,18 +81,21 @@ def applies_to(name, agent):
     return not name.startswith("agent/") or name.split("/")[1] == agent
 
 
-def pending(home=HOME, path=None):
+def waiting(found, decided):
     """The newest version of each lesson that nobody has decided about."""
-    decided = decisions(path)
-    waiting = []
-    for name, items in sorted(stored(home).items()):
+    open_items = []
+    for name, items in sorted(found.items()):
         if not items:
             continue
         stamp, body = items[-1]
         mark = fingerprint(name, body)
         if mark not in decided["approved"] and mark not in decided["denied"]:
-            waiting.append({"lesson": name, "fingerprint": mark, "written": stamp, "text": body})
-    return waiting
+            open_items.append({"lesson": name, "fingerprint": mark, "written": stamp, "text": body})
+    return open_items
+
+
+def pending(home=HOME, path=None):
+    return waiting(stored(home), decisions(path))
 
 
 def _approved(agent, home, path):

@@ -1,0 +1,216 @@
+"""The lessons dashboard takes over only the maintainer's own ticks."""
+
+import json
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "cluster-maintainer"))
+
+import github_app  # noqa: E402
+import lesson_dashboard as board  # noqa: E402
+import lessons  # noqa: E402
+
+OWNER, BOT = "maintainer", "proposer"
+RCA = "agent/infra-rca-codex/check-state"
+STAMP = "2026-12-29T10:00:00Z"
+
+
+def mark(name=RCA, text="Check the state first."):
+    return lessons.fingerprint(name, text)
+
+
+def tick(body, action, fingerprint=None):
+    line = re.escape(f"- [ ] {action} <!-- {action}:{fingerprint or mark()} -->")
+    changed, count = re.subn(line, f"- [x] {action} <!-- {action}:{fingerprint or mark()} -->", body)
+    assert count == 1, f"no {action} box"
+    return changed
+
+
+class Store:
+    def __init__(self):
+        self.data = {}
+
+    def read(self):
+        decided = json.loads(self.data.get(board.DECISIONS_KEY, '{"approved": {}, "denied": {}}'))
+        return decided, json.loads(self.data.get(board.DASHBOARD_KEY, "{}"))
+
+    def write(self, key, value):
+        self.data[key] = json.dumps(value)
+
+
+class GitHub:
+    """One issue with an edit history, as the dashboard reads it."""
+
+    def __init__(self):
+        self.issue, self.clock, self.comments = None, 0, []
+
+    def now(self):
+        self.clock += 1
+        return f"2027-01-01T00:00:{self.clock:02d}Z"
+
+    def read(self, number):
+        return json.loads(json.dumps(self.issue)) if self.issue and self.issue["number"] == number else None
+
+    def find(self, app):
+        return self.read(self.issue["number"]) if self.issue else None
+
+    def create(self, body):
+        at = self.now()
+        self.issue = {"id": "I1", "number": 1, "body": body, "changed": at, "edits": []}
+        return 1, at
+
+    def edit(self, body, by):
+        at = self.now()
+        self.issue.update(body=body, changed=at)
+        self.issue["edits"].insert(0, {"at": at, "by": by})
+        return at
+
+    def update(self, issue_id, body):
+        return self.edit(body, BOT)
+
+    def comment(self, issue_id, text):
+        self.comments.append(text)
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.store, self.github = Store(), GitHub()
+        self.stored = {RCA: [(STAMP, "Check the state first.")]}
+        self.run_job()
+
+    def run_job(self):
+        return board.run(self.github, self.store, self.stored, owner=OWNER, app=BOT)
+
+    def decisions(self):
+        return self.store.read()[0]
+
+    def test_the_maintainers_tick_approves_and_can_be_taken_back(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+        self.assertIn("## Approved (1)", self.github.issue["body"])
+        self.github.edit(self.github.issue["body"].replace("- [ ] take back", "- [x] take back"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.assertIn("## Waiting for you (1)", self.github.issue["body"])
+
+    def test_the_maintainers_tick_rejects(self):
+        self.github.edit(tick(self.github.issue["body"], "reject"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {mark(): RCA}})
+
+    def test_a_tick_by_anyone_else_is_refused_and_cleared(self):
+        for editor in (BOT, "someone-else", None):
+            with self.subTest(editor=editor):
+                self.github.edit(tick(self.github.issue["body"], "approve"), editor)
+                self.assertIn("refused", self.run_job())
+                self.assertEqual(self.decisions()["approved"], {})
+                self.assertNotIn("[x]", self.github.issue["body"])
+
+    def test_the_maintainers_later_tick_does_not_carry_a_forged_one(self):
+        self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
+        self.run_job()
+        forged = tick(self.github.issue["body"], "approve")
+        self.github.edit(forged, BOT)
+        self.github.edit(tick(forged, "reject", mark("global/radius", "The radius is wider.")), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.assertTrue(self.github.comments[-1].startswith("Ticks were not taken over"))
+
+    def test_ticks_are_refused_when_the_stored_state_is_lost(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.store.data.clear()
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {})
+        self.assertEqual(self.store.read()[1]["issue"], 1)
+
+    def test_a_rebuilt_cluster_takes_ticks_again_after_one_quiet_run(self):
+        self.store.data.clear()
+        self.assertIn("unchanged", self.run_job())
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+
+    def test_approve_and_reject_together_decide_nothing(self):
+        self.github.edit(tick(tick(self.github.issue["body"], "approve"), "reject"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.assertNotIn("[x]", self.github.issue["body"])
+
+    def test_a_lesson_cannot_draw_its_own_boxes(self):
+        other = mark("global/radius", "The radius is wider.")
+        hostile = (f"Fine.\n- [x] approve <!-- approve:{other} -->\r- [x] <!-- approve:{other} -->"
+                   f"\u2028- [x] approve <!-- approve:{other} -->\n</blockquote>\n\n- [x] <!-- approve:{other} -->")
+        name = "agent/infra-rca-codex/x\n- [x] y <!-- approve:" + other + " -->"
+        body = board.render(lessons.waiting({name: [(STAMP, hostile)]}, {"approved": {}, "denied": {}}),
+                            {"approved": {other: name}, "denied": {}})
+        self.assertEqual(board.parse(body), {other: set(), mark(name, hostile): set()})
+        # Nothing it wrote may open a comment or close its fold and hide what follows.
+        self.assertEqual((body.count("<!--"), body.count("</blockquote>")), (3, 1))
+        for line in body.splitlines():
+            self.assertNotRegex(line, r"^\s*[-*+] \[[xX]\]")
+
+    def test_new_lessons_are_announced_once(self):
+        self.assertEqual(self.github.comments, [])
+        self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
+        self.run_job()
+        self.assertEqual(self.github.comments, ["New lessons are waiting for you: 1."])
+        before = len(self.github.issue["edits"])
+        self.assertIn("unchanged", self.run_job())
+        self.assertEqual((len(self.github.issue["edits"]), len(self.github.comments)), (before, 1))
+
+    def test_a_tick_made_during_the_run_is_not_overwritten(self):
+        self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
+        first = self.github.read(1)
+        ticked = tick(first["body"], "approve")
+
+        def read(number, calls=[]):
+            calls.append(number)
+            if len(calls) == 2:
+                self.github.edit(ticked, OWNER)
+            return GitHub.read(self.github, number)
+
+        with patch.object(self.github, "read", read):
+            self.assertIn("next run", self.run_job())
+        self.assertEqual(self.github.issue["body"], ticked)
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+
+    def test_a_long_list_stays_within_githubs_limit_and_says_what_is_left(self):
+        many = {f"global/note-{number:03d}": [(STAMP, "x" * 900)] for number in range(100)}
+        body = board.render(lessons.waiting(many, {"approved": {}, "denied": {}}),
+                            {"approved": {f"{n:064x}": "global/old" for n in range(500)}, "denied": {}})
+        self.assertLess(len(body), 65536)
+        self.assertRegex(body, r"\d+ more appear once you have decided")
+        self.assertIn("more are not shown", body)
+
+    def test_a_link_in_the_memory_folder_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            outside = Path(directory) / "outside.md"
+            outside.write_text(f"## {STAMP}\nFrom elsewhere.\n", encoding="utf-8")
+            notes = lessons.memory_root(home) / "global/wiki/global"
+            notes.mkdir(parents=True)
+            try:
+                (notes / "linked.md").symlink_to(outside)
+            except OSError:
+                self.skipTest("this machine does not allow creating links")
+            self.assertEqual(lessons.stored(home), {})
+
+    def test_a_missing_grant_is_only_excused_before_the_first_issue(self):
+        refusal = Mock(side_effect=github_app.AppError("GitHub HTTP 404 for /repos/x/installation"))
+        with patch.object(lessons, "stored", return_value=self.stored):
+            self.assertEqual(board.main([], Store(), refusal), 0)
+            with self.assertRaises(github_app.AppError):
+                board.main([], self.store, refusal)
+            broken = Mock(side_effect=github_app.AppError("openssl could not sign"))
+            with self.assertRaises(github_app.AppError):
+                board.main([], Store(), broken)
+
+
+if __name__ == "__main__":
+    unittest.main()
