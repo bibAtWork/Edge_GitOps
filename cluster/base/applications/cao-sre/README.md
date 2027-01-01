@@ -189,7 +189,8 @@ written meanwhile, and what of that did not work.
 Such rules are looked for at most once a week. The crew controller starts the
 `lesson_consolidation` workflow while no investigation is open, and only after a
 lesson was approved that it has not looked at yet. The retrospector proposes; the
-rule waits on the dashboard like any lesson.
+rule waits on the dashboard like any lesson. A run counts only once it finished;
+one that a rollout cut off is tried again, three times at most.
 
 The retrospector is told to write a lesson as a general rule without incident
 IDs, dates or values, and is shown the stored lessons so it does not repeat them.

@@ -69,8 +69,14 @@ class ConsolidationTests(unittest.TestCase):
         text = consolidation.prompt(lessons_now, decided(denied=[mark("one", "Rewritten.")]))
         self.assertIn("- key one: First.\n", text)
 
-    def start(self, home, returncode=0, now=NOW):
-        run = Mock(return_value=SimpleNamespace(returncode=returncode, stderr="refused"))
+    def start(self, home, returncode=0, now=NOW, status=None):
+        """One look at the consolidation, with CAO answering as given."""
+        def cao(*args):
+            if args[1] == "status":
+                return SimpleNamespace(returncode=0 if status else 1, stdout=json.dumps({"state": status}))
+            return SimpleNamespace(returncode=returncode, stderr="refused")
+
+        run = Mock(side_effect=cao)
         path = home / "decisions.json"
         path.write_text(json.dumps(APPROVED), encoding="utf-8")
         with patch.object(lessons, "stored", return_value=TWO), \
@@ -78,25 +84,62 @@ class ConsolidationTests(unittest.TestCase):
             result = consolidation.maybe_start(run, now=now, home=home, decisions=path)
         return result, run, held
 
-    def test_a_due_run_holds_shared_notes_first_and_is_remembered(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            result, run, held = self.start(home)
-            self.assertEqual(result, f"consolidate-{NOW}")
-            held.assert_called_once()
-            self.assertIn(consolidation.WORKFLOW, run.call_args.args)
-            self.assertIn("--detach", run.call_args.args)
-            again, run, _ = self.start(home, now=NOW + WEEK)
-            self.assertIsNone(again)
-            run.assert_not_called()
+    def commands(self, run):
+        return [call.args[1] for call in run.call_args_list]
+
+    def state(self, home):
+        return consolidation.load(home / "consolidation.json")
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+
+    def test_a_due_run_holds_shared_notes_first_and_counts_only_once_it_finished(self):
+        result, run, held = self.start(self.home)
+        self.assertEqual(result, f"consolidate-{NOW}")
+        held.assert_called_once()
+        self.assertIn(consolidation.WORKFLOW, run.call_args.args)
+        self.assertIn("--detach", run.call_args.args)
+        self.assertNotIn("ranAt", self.state(self.home))
+        again, run, _ = self.start(self.home, now=NOW + 60, status="running")
+        self.assertEqual((again, self.commands(run)), (None, ["status"]))
+        self.start(self.home, now=NOW + 120, status="completed")
+        self.assertEqual(self.state(self.home), {"ranAt": NOW, "seen": [mark("one", "First.")]})
+        again, run, _ = self.start(self.home, now=NOW + 2 * WEEK)
+        self.assertEqual((again, self.commands(run)), (None, []))
+
+    def test_a_run_cut_off_by_a_rollout_is_cancelled_and_tried_again(self):
+        self.start(self.home)
+        for status in ("running", None):
+            self.assertEqual(self.commands(self.start(self.home, now=NOW + 60, status=status)[1]), ["status"])
+        late = NOW + consolidation.STALE
+        again, run, _ = self.start(self.home, now=late, status="running")
+        self.assertEqual((again, self.commands(run)), (None, ["status", "cancel"]))
+        self.assertNotIn("ranAt", self.state(self.home))
+        again, _, _ = self.start(self.home, now=late + consolidation.RETRY)
+        self.assertEqual(again, f"consolidate-{late + consolidation.RETRY}")
+
+    def test_a_run_that_keeps_failing_is_given_up_until_the_next_approval(self):
+        now, started = NOW, []
+        for _ in range(consolidation.ATTEMPTS + 2):
+            started.append(self.start(self.home, now=now)[0])
+            self.start(self.home, now=now + 60, status="failed")
+            now += 60 + consolidation.RETRY
+        self.assertEqual(len([run_id for run_id in started if run_id]), consolidation.ATTEMPTS)
+        self.assertEqual(self.state(self.home), {"seen": [mark("one", "First.")]})
+
+    def test_a_forged_run_id_is_not_passed_to_cao(self):
+        (self.home / "consolidation.json").write_text(
+            json.dumps({"runId": "--all", "startedAt": NOW}), encoding="utf-8")
+        _, run, _ = self.start(self.home)
+        self.assertEqual(self.commands(run), ["run"])
 
     def test_a_refused_submission_is_tried_again_later_and_not_counted_as_done(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            with self.assertRaises(RuntimeError):
-                self.start(home, returncode=1)
-            self.assertIsNone(self.start(home, now=NOW + 60)[0])
-            self.assertIsNotNone(self.start(home, now=NOW + consolidation.RETRY)[0])
+        with self.assertRaises(RuntimeError):
+            self.start(self.home, returncode=1)
+        self.assertIsNone(self.start(self.home, now=NOW + 60)[0])
+        self.assertIsNotNone(self.start(self.home, now=NOW + consolidation.RETRY)[0])
 
     def test_unapproved_notes_that_cannot_be_held_start_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
