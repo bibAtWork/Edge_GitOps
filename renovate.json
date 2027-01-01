@@ -308,11 +308,6 @@
       "enabled": false
     },
     {
-      "description": "The SRE API, Holmes, and OpenCode images are released under one version by a single source commit. Update all three together so a rollout never mixes incompatible workers and API versions.",
-      "matchPackageNames": ["/^ghcr\\.io\\/bibatwork\\/sre-agent-(api|holmes|opencode)$/"],
-      "groupName": "sre-agent"
-    },
-    {
       "description": "The PostgreSQL majors this platform runs. Releases within them arrive as pull requests, for every image that carries a server or a client. Adding or dropping a major is this one list (on both branches), and CI refuses a pinned version outside it. It does not move a database to another major.",
       "matchDatasources": ["docker"],
       "matchPackageNames": [

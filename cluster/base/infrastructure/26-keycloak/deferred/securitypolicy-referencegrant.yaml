@@ -27,9 +27,6 @@ spec:
       namespace: lakehouse
     - group: gateway.envoyproxy.io
       kind: SecurityPolicy
-      namespace: sre-agent
-    - group: gateway.envoyproxy.io
-      kind: SecurityPolicy
       namespace: cao-sre
   to:
     - group: ""
