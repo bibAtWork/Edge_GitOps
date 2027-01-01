@@ -214,6 +214,9 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: cao-sre
             app: cao-sre
+        - matchLabels:
+            io.kubernetes.pod.namespace: cao-sre
+            app: cao-app-report
       toPorts:
         - ports:
             - port: '8428'
@@ -234,6 +237,9 @@ spec:
         - matchLabels:
             io.kubernetes.pod.namespace: cao-sre
             app: cao-sre
+        - matchLabels:
+            io.kubernetes.pod.namespace: cao-sre
+            app: cao-app-report
       toPorts:
         - ports:
             - port: '9428'

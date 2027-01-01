@@ -1,0 +1,101 @@
+# How the screener apps were used and what failed in them, as a weekly comment on an
+# issue in a private repository. Fixed queries only; see README.md, "Weekly report".
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cao-app-report
+  namespace: cao-sre
+spec:
+  schedule: "0 6 * * 1"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 86400
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app: cao-app-report
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: report
+              image: ghcr.io/bibatwork/cao-sre:v1.0.45@sha256:30a8811769e3814743e4213299975facbfc13f5e1b4377cac5103f1226a8356c
+              command: [python3, -B, /config/app_report.py]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 25m, memory: 64Mi}
+                limits: {cpu: 250m, memory: 256Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
+          volumes:
+            - name: config
+              configMap: {name: cao-lesson-dashboard-code, defaultMode: 0555}
+            - name: github-app
+              secret: {secretName: github-proposer-app, defaultMode: 0440}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cao-app-report-egress
+  namespace: cao-sre
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cao-app-report
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: vmsingle
+      toPorts:
+        - ports:
+            - {port: '8428', protocol: TCP}
+          rules:
+            http:
+              - method: GET
+                path: '^/api/v1/query\?.*$'
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: vlsingle
+      toPorts:
+        - ports:
+            - {port: '9428', protocol: TCP}
+          rules:
+            http:
+              - method: GET
+                path: '^/select/logsql/query\?.*$'
+    - toEntities: [world]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}

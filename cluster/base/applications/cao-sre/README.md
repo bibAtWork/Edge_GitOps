@@ -270,6 +270,22 @@ list is omitted from Codex profiles because those CAO tool names do not map to
 Codex tools and CAO cannot enforce this list for Codex. The same pod user can
 access both harnesses' credentials.
 
+## Weekly report
+
+The `cao-app-report` CronJob comments every Monday at 06:00 UTC on the issue
+"Screener apps weekly report" in the private `bibAtWork/cao-lessons` repository:
+page requests, server errors, response time, function check, jobs and restarts
+per screener app against the week before, what failed or was broken, and how
+often each type of error was logged, marking those not seen the week before. It
+runs fixed queries and no agent, and copies no log text. Rules detect problems
+and start investigations; this report is for errors that break nothing. To see it
+now, or to add it once more:
+
+```sh
+kubectl -n cao-sre create job app-report-now --from=cronjob/cao-app-report
+kubectl -n cao-sre logs job/app-report-now
+```
+
 ## Workflow approval
 
 CAO 2.7.0 and later run a script workflow only after its plan is approved. The
