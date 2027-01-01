@@ -13,6 +13,12 @@ cp /config/opencode.json /home/cao/.config/opencode/opencode.json
 cp /config/codex-sre.config.toml /home/cao/.codex/sre_observer.config.toml
 chmod 0600 /home/cao/.codex/sre_observer.config.toml
 python3 /config/render_profiles.py
+# CAO refuses to replace a copy that an older release left on the state volume without
+# recording its source, and that stops the start-up. The installs below recreate both.
+for profile in /home/cao/agent-profiles/*.md retrospector.md; do
+  rm -f "/home/cao/.aws/cli-agent-orchestrator/agent-context/$(basename "$profile")" \
+    "/home/cao/.aws/opencode/agents/$(basename "$profile")"
+done
 cao install /home/cao/agent-profiles/screener-triage.md
 cao install /home/cao/agent-profiles/screener-rca.md
 cao install /home/cao/agent-profiles/screener-triage-codex.md
