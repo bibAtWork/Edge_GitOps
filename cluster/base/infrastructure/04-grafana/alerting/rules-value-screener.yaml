@@ -1,0 +1,70 @@
+alerting:
+  rules-value-screener.yaml:
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: Value Screener
+        folder: Infrastructure
+        interval: 1m
+        rules:
+          # A failed run is reported like every failed Job. This one also sees a run that never
+          # started: suspended, not schedulable, or the CronJob gone. Until the first success the
+          # CronJob's creation counts, so a new one is not silent.
+          - uid: value-screener-run-missing
+            title: ValueScreenerRunMissing
+            condition: B
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 600
+                  to: 0
+                datasourceUid: victoriametrics
+                model:
+                  expr: >-
+                    ((time() - (
+                      kube_cronjob_status_last_successful_time{namespace="value-screener", cronjob="value-screener-daily"}
+                      or
+                      kube_cronjob_created{namespace="value-screener", cronjob="value-screener-daily"}
+                    )) > bool 93600)
+                    or absent(kube_cronjob_created{namespace="value-screener", cronjob="value-screener-daily"})
+                  instant: true
+                  range: false
+                  refId: A
+              - refId: B
+                datasourceUid: '-100'
+                model:
+                  type: threshold
+                  refId: B
+                  conditions:
+                    - evaluator:
+                        params: [0]
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params: [A]
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: '-100'
+                  expression: A
+            noDataState: OK
+            execErrState: Error
+            for: 15m
+            annotations:
+              summary: No successful value-screener run for more than 26 hours
+              description: >-
+                Check the CronJob value-screener-daily and its latest Job in the value-screener
+                namespace. The runbook is docs/runbooks/value-screener.md.
+            labels:
+              severity: warning
+            notification_settings:
+              receiver: Telegram
+              group_by: [alertname]
+              group_wait: 1m
+              group_interval: 10m
+              repeat_interval: 12h
+            isPaused: false
