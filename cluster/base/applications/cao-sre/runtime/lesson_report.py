@@ -7,9 +7,11 @@ volume, which agents can write, so nothing read here is quoted unchecked.
 
 import json
 import re
+import textwrap
 from datetime import datetime, timedelta, timezone
 
 import lessons
+from screener_context import redact
 
 REPORTS_KEY = "investigations.json"
 INCIDENT = re.compile(r"(screener|infra)-([0-9]{8}T[0-9]{6}Z)-[a-f0-9]{8}")
@@ -63,6 +65,26 @@ def _written(incident, record, agent, found):
             and any(start.strftime(STAMP) <= stamp <= end for stamp, _ in items)]
 
 
+def _quoted(value, limit):
+    """One line of an agent's text, unable to leave the code block that holds it."""
+    text = " ".join(redact(value).replace("`", "'").split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def finding(home, incident):
+    """What the root-cause step concluded. Shown as a code block: nothing in it renders."""
+    try:
+        handoff = lessons.read_state(home / "handoffs" / f"{incident}-rca.json", home)
+        lines = [f"Summary: {_quoted(handoff['summary'], 600)}"]
+        for hypothesis in handoff["hypotheses"][:1]:
+            lines.append(f"Likely cause: {_quoted(hypothesis['cause'], 400)}")
+        lines += [f"Check: {_quoted(step, 300)}" for step in handoff["recommended_checks"][:3]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    wrapped = "\n".join(textwrap.fill(line, 96, subsequent_indent="  ") for line in lines)
+    return f"\nWhat the investigator found (an agent's words, not verified):\n```text\n{wrapped}\n```\n"
+
+
 def check(incident, record, home, found, decided):
     """One investigation's part of the comment."""
     agent = AGENT[INCIDENT.fullmatch(incident).group(1)]
@@ -91,6 +113,8 @@ def check(incident, record, home, found, decided):
             f"- Cause confirmed: {'yes' if confirmed else 'no'}\n"
             f"- Retrospective started: {'yes' if retrospected else 'no'}\n"
             f"- Lessons written while it ran: {', '.join(written) if written else 'none'}\n")
+    if valid:
+        text += finding(home, incident)
     if not problems:
         return text + "\nThe learning cycle worked from start to finish.\n"
     return text + "\n**Check this:**\n" + "".join(f"- {problem}\n" for problem in problems)
