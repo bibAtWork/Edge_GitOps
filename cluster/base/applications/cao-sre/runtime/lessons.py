@@ -125,12 +125,15 @@ def pending(home=HOME, path=None):
     return waiting(stored(home), decisions(path))
 
 
-def _approved(agent, home, path):
+def approved_versions(agent, found, allowed):
     """Approved versions that apply to this agent: fingerprint to (written, name, text)."""
-    allowed = decisions(path)["approved"]
     return {fingerprint(name, body): (stamp, name, body)
-            for name, items in stored(home).items() if applies_to(name, agent)
+            for name, items in found.items() if applies_to(name, agent)
             for stamp, body in items if fingerprint(name, body) in allowed}
+
+
+def _approved(agent, home, path):
+    return approved_versions(agent, stored(home), decisions(path)["approved"])
 
 
 def _select(approved):
@@ -144,6 +147,20 @@ def _select(approved):
         used += size
         chosen.append(mark)
     return chosen
+
+
+def space(agent, found, decided):
+    """What an agent's prompt holds of its approved lessons, and what it does not."""
+    approved = approved_versions(agent, found, decided["approved"])
+    chosen = _select(approved)
+    sent = {approved[mark][1] for mark in chosen}
+    present = {name for _, name, _ in approved.values()}
+    return {"used": sum(len(split_replaces(approved[mark][2])[0]) for mark in chosen),
+            "sent": len(chosen),
+            "left_out": sorted(present - sent),
+            # Approved, but the memory no longer holds any approved text of it.
+            "gone": sorted({name for name in decided["approved"].values()
+                            if applies_to(name, agent)} - present)}
 
 
 def _lines(candidates, incident_id, stage, home):

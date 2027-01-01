@@ -175,6 +175,10 @@ sent to the agent. Taking the rule back returns each to where it was. A rule can
 retire another agent's lessons, and a lesson you answer by hand in the same run
 keeps that answer.
 
+The issue also shows how much of each investigator's 8,000 characters the
+approved lessons use, which are left out because newer ones fill it, and which
+are approved but no longer in CAO's memory.
+
 Such rules are looked for at most once a week. The crew controller starts the
 `lesson_consolidation` workflow while no investigation is open, and only after a
 lesson was approved that it has not looked at yet. The retrospector proposes; the

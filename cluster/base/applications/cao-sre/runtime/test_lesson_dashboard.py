@@ -335,6 +335,34 @@ class DashboardTests(unittest.TestCase):
         self.assertIn(f"narrow lessons on {day}.", board.render([], {"approved": {}, "denied": {}},
                                                                consolidated=day))
 
+    def space_of(self, found, approved):
+        body = board.render([], {"approved": approved, "denied": {}}, found=found)
+        return body.split("## Space in the investigators' prompts")[1].split("## Waiting")[0]
+
+    def test_the_issue_shows_how_full_each_prompt_is_and_what_is_left_out(self):
+        texts = {"agent/infra-rca-codex/old-one": ("2026-12-01T00:00:00Z", "o" * 3000),
+                 "agent/infra-rca-codex/newer": ("2026-12-02T00:00:00Z", "n" * 3000),
+                 "global/newest": ("2026-12-03T00:00:00Z", "g" * 3000)}
+        found = {name: [entry] for name, entry in texts.items()}
+        text = self.space_of(found, {mark(name, body): name for name, (_, body) in texts.items()})
+        self.assertIn("- infrastructure investigator: 6,000 of 8,000 characters, 2 lessons sent\n"
+                      "  - **Left out for lack of space:** old one\n", text)
+        self.assertIn("- screener investigator: 3,000 of 8,000 characters, 1 lesson sent\n", text)
+        self.assertNotIn("no longer stored", text)
+        self.assertEqual(board.parse(text), {})
+
+    def test_an_older_approved_version_is_not_reported_as_left_out(self):
+        found = {RCA: [("2026-12-01T00:00:00Z", "First."), ("2026-12-02T00:00:00Z", "Second. Replaces: x.")]}
+        text = self.space_of(found, {mark(text=body): RCA for _, body in found[RCA]})
+        self.assertIn("infrastructure investigator: 7 of 8,000 characters, 1 lesson sent\n", text)
+        self.assertNotIn("Left out", text)
+
+    def test_the_issue_names_an_approved_lesson_the_memory_lost(self):
+        text = self.space_of({}, {mark(): RCA})
+        self.assertIn("infrastructure investigator: 0 of 8,000 characters, 0 lessons sent\n"
+                      "  - **Approved but no longer stored:** check state\n", text)
+        self.assertNotIn("check state", text.split("screener investigator")[1])
+
     def test_new_lessons_are_announced_once(self):
         self.assertEqual(self.github.comments, [])
         self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
