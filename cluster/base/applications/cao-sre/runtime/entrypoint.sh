@@ -35,6 +35,9 @@ install -m 0644 /config/screener-monitor.md /home/cao/.aws/cli-agent-orchestrato
 install -m 0644 /config/infra-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
 install -m 0644 /config/fredy-review.md /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
 install -m 0644 /config/screener-crew-controller.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-crew-controller.md
+# The retrospector files lessons under the agent they are for, and only the v2
+# injection puts an agent's own lessons into its sessions.
+cao config set memory.injection.mode v2 >/dev/null
 python3 /config/metrics.py &
 metrics_pid=$!
 python3 /config/terminal_log_retention.py &
