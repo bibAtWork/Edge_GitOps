@@ -4,7 +4,7 @@ FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed
 # renovate: datasource=pypi depName=cli-agent-orchestrator
 ARG CAO_VERSION=2.7.0
 # renovate: datasource=npm depName=opencode-ai
-ARG OPENCODE_VERSION=1.19.4
+ARG OPENCODE_VERSION=1.19.6
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.165.0
 # renovate: datasource=pypi depName=setuptools
