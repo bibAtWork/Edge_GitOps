@@ -28,6 +28,8 @@ configMapGenerator:
       - alert_webhook.py=runtime/alert_webhook.py
       - native_learning.py=runtime/native_learning.py
       - recovery.py=runtime/recovery.py
+      - lessons.py=runtime/lessons.py
+      - lesson-decisions.json=runtime/lesson-decisions.json
       - metrics.py=runtime/metrics.py
       - terminal_log_retention.py=runtime/terminal_log_retention.py
       - crew_controller.py=runtime/crew_controller.py

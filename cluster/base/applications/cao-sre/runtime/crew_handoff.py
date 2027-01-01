@@ -5,6 +5,7 @@ import os
 import time
 from pathlib import Path
 
+from lessons import prompt_block
 from screener_context import validate_handoff
 
 ROOT = Path(os.environ.get("CAO_CREW_ROOT", "/home/cao"))
@@ -91,7 +92,8 @@ def run_stage(step, profile, prompt, incident_id, stage, packet_path, validate_p
         remaining = min(timeout, int(deadline - time.monotonic()))
         if remaining <= 0:
             raise HandoffError("runtime_limit")
-        step("codex", profile, prompt + instructions, recovery="idempotent",
+        hints = prompt_block(profile, incident_id, stage, home=root or ROOT)
+        step("codex", profile, prompt + instructions + hints, recovery="idempotent",
              step_id=stage, timeout=remaining)
     try:
         handoff = checked_handoff(incident_id, stage, root)
