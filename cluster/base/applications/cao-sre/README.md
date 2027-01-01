@@ -168,6 +168,13 @@ to 30 minutes later; untick it before that to undo a misclick. The lesson then
 moves to the issue's archive, where `take back` returns it to the waiting list. A rewritten lesson counts as a new
 one.
 
+A general rule may end with `Replaces: <key>, <key>.`, naming lessons of the same
+agent that it covers. The dashboard lists them on the rule's entry, and approving
+the rule archives them and any earlier version of the rule; the line itself is not
+sent to the agent. Taking the rule back returns each to where it was. A rule cannot
+retire another agent's lessons, and a lesson you answer by hand in the same run
+keeps that answer.
+
 The retrospector is told to write a lesson as a general rule without incident
 IDs, dates or values, and is shown the stored lessons so it does not repeat them.
 This is an instruction to a model, not a check: the approval is what decides.

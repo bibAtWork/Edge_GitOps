@@ -23,6 +23,9 @@ DECISIONS = Path(os.environ.get("CAO_LESSON_DECISIONS", "/decisions/lesson-decis
 MEMORY_URL = "http://127.0.0.1:9889/memory/"
 HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)[ \t]*$", re.M)
 PROMPT_BUDGET = 8000
+GROUPS = ("approved", "denied", "replaced")
+# A general rule ends with the lessons it takes the place of: "Replaces: key-a, key-b."
+REPLACES = re.compile(r"\s*\bReplaces:\s*([a-z0-9-]+(?:\s*,\s*[a-z0-9-]+)*)\s*\.?\s*$")
 WRITING_RULES = (
     " A lesson is for incidents that have not happened yet. Write it as one rule, 'When "
     "<situation>, <action>', in at most two sentences, naming a situation an investigator can "
@@ -80,7 +83,23 @@ def stored(home=HOME):
 def decisions(path=None):
     path = path or DECISIONS
     document = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    return {key: dict(document.get(key, {})) for key in ("approved", "denied")}
+    return {key: dict(document.get(key, {})) for key in GROUPS}
+
+
+def split_replaces(body):
+    """A lesson's own words, and the keys it says it replaces."""
+    match = REPLACES.search(body)
+    if not match:
+        return body, []
+    return body[:match.start()].rstrip(), [key.strip() for key in match.group(1).split(",")]
+
+
+def replaced_by(name, body, found):
+    """The stored lessons a rule takes the place of: only its own agent's, never itself."""
+    parts = name.split("/")
+    if parts[0] != "agent":
+        return []
+    return sorted({f"agent/{parts[1]}/{key}" for key in split_replaces(body)[1]} & set(found) - {name})
 
 
 def applies_to(name, agent):
@@ -96,8 +115,9 @@ def waiting(found, decided):
             continue
         stamp, body = items[-1]
         mark = fingerprint(name, body)
-        if mark not in decided["approved"] and mark not in decided["denied"]:
-            open_items.append({"lesson": name, "fingerprint": mark, "written": stamp, "text": body})
+        if not any(mark in decided.get(group, {}) for group in GROUPS):
+            open_items.append({"lesson": name, "fingerprint": mark, "written": stamp, "text": body,
+                               "replaces": replaced_by(name, body, found)})
     return open_items
 
 
@@ -117,10 +137,11 @@ def _select(approved):
     """The newest approved version of each lesson, newest first, within the budget."""
     chosen, names, used = [], set(), 0
     for mark, (_, name, body) in sorted(approved.items(), key=lambda item: item[1][0], reverse=True):
-        if name in names or used + len(body) > PROMPT_BUDGET:
+        size = len(split_replaces(body)[0])
+        if name in names or used + size > PROMPT_BUDGET:
             continue
         names.add(name)
-        used += len(body)
+        used += size
         chosen.append(mark)
     return chosen
 
@@ -136,7 +157,8 @@ def _lines(candidates, incident_id, stage, home):
         snapshot.write_text(json.dumps(chosen), encoding="utf-8")
     # The snapshot lies on a volume agents can write, so it only picks among the
     # candidates' fingerprints and never supplies text itself.
-    return [" ".join(redact(candidates[mark][2]).split()) for mark in chosen if mark in candidates]
+    return [" ".join(redact(split_replaces(candidates[mark][2])[0]).split())
+            for mark in chosen if mark in candidates]
 
 
 def retrospect_brief(agent, incident_id, home=HOME):
