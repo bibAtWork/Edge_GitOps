@@ -13,7 +13,7 @@ data:
       "bruteForceProtected": true,
       "loginWithEmailAllowed": true,
       "duplicateEmailsAllowed": false,
-      "ssoSessionIdleTimeout": 86400,
+      "ssoSessionIdleTimeout": 432000,
       "ssoSessionMaxLifespan": 604800,
       "accessTokenLifespan": 300,
       "clients": [
