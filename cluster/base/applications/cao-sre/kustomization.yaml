@@ -30,6 +30,8 @@ configMapGenerator:
       - native_learning.py=runtime/native_learning.py
       - recovery.py=runtime/recovery.py
       - lessons.py=runtime/lessons.py
+      - consolidation.py=runtime/consolidation.py
+      - lesson_consolidation.py=runtime/lesson_consolidation.py
       - metrics.py=runtime/metrics.py
       - terminal_log_retention.py=runtime/terminal_log_retention.py
       - crew_controller.py=runtime/crew_controller.py

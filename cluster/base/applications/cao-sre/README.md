@@ -175,6 +175,11 @@ sent to the agent. Taking the rule back returns each to where it was. A rule can
 retire another agent's lessons, and a lesson you answer by hand in the same run
 keeps that answer.
 
+Such rules are looked for at most once a week. The crew controller starts the
+`lesson_consolidation` workflow while no investigation is open, and only after a
+lesson was approved that it has not looked at yet. The retrospector proposes; the
+rule waits on the dashboard like any lesson.
+
 The retrospector is told to write a lesson as a general rule without incident
 IDs, dates or values, and is shown the stored lessons so it does not repeat them.
 This is an instruction to a model, not a check: the approval is what decides.

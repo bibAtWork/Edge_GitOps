@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from consolidation import maybe_start
 from crew_handoff import HandoffError, RUN_DEADLINE, checked_handoff, outcome
 from lessons import hold_shared_notes
 from screener_context import validate_packet as validate_screener_packet
@@ -222,6 +223,11 @@ def reconcile(record):
         cancel_expired(record, current)
 
 
+def idle(records):
+    """No investigation is running or still to run."""
+    return not any(record.get("state") in ("queued", "waiting", "running") for record in records)
+
+
 def main():
     import fcntl  # Linux pod only; helpers remain testable on Windows.
     QUEUE.mkdir(parents=True, exist_ok=True)
@@ -267,6 +273,11 @@ def main():
             flush_pending()
         except Exception as exc:  # Learning is advisory; never block the queue.
             print(f"verification outcome delivery failed: {type(exc).__name__}", file=sys.stderr)
+        try:
+            if idle(json.loads(path.read_text(encoding="utf-8")) for path in paths):
+                maybe_start(command)
+        except Exception as exc:  # Learning is advisory; never block the queue.
+            print(f"lesson consolidation not started: {type(exc).__name__}: {exc}", file=sys.stderr)
     print(json.dumps({"execute": False, "output": {}}))
 
 
