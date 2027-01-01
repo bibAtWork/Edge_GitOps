@@ -9,6 +9,7 @@ was approved that it has not looked at yet.
 
 import json
 import os
+import re
 import time
 
 import lessons
@@ -18,6 +19,11 @@ STATE = lessons.HOME / "consolidation.json"
 WORKFLOW = "/home/cao/.aws/cli-agent-orchestrator/workflows/lesson_consolidation.py"
 INTERVAL = 7 * 86400
 RETRY = 3600
+# The workflow's one step ends after ten minutes. A run still unfinished after this
+# lost its agent, for example because a rollout replaced the pod.
+STALE = 1800
+ATTEMPTS = 3
+RUN_ID = re.compile(r"consolidate-[0-9]+")
 INSTRUCTIONS = (
     "This is a consolidation, not the retrospection of a session: there are no outcomes to "
     "list. Below are the stored lessons of each investigator with their keys. Where two or more "
@@ -90,11 +96,42 @@ def save(path, state):
     os.replace(temporary, path)
 
 
+def run_state(run, run_id):
+    result = run("workflow", "status", run_id, "--json")
+    try:
+        return json.loads(result.stdout)["state"]
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def settle(state, status, now):
+    """The state after looking at the run last started: still going, done or to try again."""
+    if status not in ("completed", "failed", "cancelled") and now - state["startedAt"] < STALE:
+        return state
+    earlier = {key: state[key] for key in ("ranAt", "seen") if key in state}
+    if status == "completed":
+        return {"ranAt": state["startedAt"], "seen": state.get("offered", [])}
+    if state.get("attempts", ATTEMPTS) >= ATTEMPTS:
+        # Give up on these lessons; the next approval asks again.
+        return {**earlier, "seen": state.get("offered", [])}
+    return {**earlier, "attempts": state["attempts"], "retryAfter": now + RETRY}
+
+
 def maybe_start(run, now=None, home=lessons.HOME, decisions=None):
-    """Start the consolidation workflow if it is due. Returns its run ID."""
+    """Follow up the last run, or start one if it is due. Returns the started run's ID."""
     now = int(time.time() if now is None else now)
     state_path = home / STATE.name
     state = load(state_path)
+    # Agents can write the file, so only a well-formed entry is passed on to CAO.
+    if RUN_ID.fullmatch(str(state.get("runId"))) and isinstance(state.get("startedAt"), int):
+        status = run_state(run, state["runId"])
+        settled = settle(state, status, now)
+        if settled is state:
+            return None
+        if status not in ("completed", "failed", "cancelled"):
+            run("workflow", "cancel", state["runId"])
+        save(state_path, settled)
+        state = settled
     found, decided = lessons.stored(home), lessons.decisions(decisions)
     if not due(state, found, decided, now):
         return None
@@ -105,5 +142,7 @@ def maybe_start(run, now=None, home=lessons.HOME, decisions=None):
     if result.returncode:
         save(state_path, {**state, "retryAfter": now + RETRY})
         raise RuntimeError(f"Consolidation submission failed: {result.stderr[-300:]}")
-    save(state_path, {"ranAt": now, "seen": approved_narrow(found, decided)})
+    save(state_path, {**{key: state[key] for key in ("ranAt", "seen") if key in state},
+                      "runId": run_id, "startedAt": now, "offered": approved_narrow(found, decided),
+                      "attempts": state.get("attempts", 0) + 1})
     return run_id
