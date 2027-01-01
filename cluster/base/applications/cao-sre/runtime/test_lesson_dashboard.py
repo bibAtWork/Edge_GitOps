@@ -88,19 +88,98 @@ class DashboardTests(unittest.TestCase):
     def decisions(self):
         return self.store.read()[0]
 
-    def test_the_maintainers_tick_approves_and_can_be_taken_back(self):
+    def settle(self):
+        """The two runs that a tick has to survive."""
+        self.run_job()
+        return self.run_job()
+
+    def test_a_tick_takes_effect_only_on_the_second_run_that_sees_it(self):
         self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.assertIn("1 ticked once", self.run_job())
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.assertIn("- [x] approve", self.github.issue["body"])
         self.run_job()
         self.assertEqual(self.decisions()["approved"], {mark(): RCA})
-        self.assertIn("## Approved (1)", self.github.issue["body"])
+        self.assertNotIn("[x]", self.github.issue["body"])
+
+    def test_a_misclick_undone_before_the_second_run_does_nothing(self):
+        clean = self.github.issue["body"]
+        self.github.edit(tick(clean, "approve"), OWNER)
+        self.run_job()
+        self.github.edit(clean, OWNER)
+        self.settle()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+
+    def test_changing_the_answer_starts_the_count_again(self):
+        clean = self.github.issue["body"]
+        self.github.edit(tick(clean, "approve"), OWNER)
+        self.run_job()
+        self.github.edit(tick(clean, "reject"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {mark(): RCA}})
+
+    def test_adding_the_other_box_does_not_let_the_first_one_through(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.run_job()
+        self.github.edit(tick(self.github.issue["body"], "reject"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+
+    def test_taking_one_of_two_boxes_back_starts_the_count_again(self):
+        clean = self.github.issue["body"]
+        self.github.edit(tick(tick(clean, "approve"), "reject"), OWNER)
+        self.run_job()
+        self.github.edit(tick(clean, "approve"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+
+    def test_a_tick_stays_when_the_issue_is_rewritten_in_between(self):
+        self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
+        self.run_job()
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.stored["global/third"] = [(STAMP, "A third one.")]
+        self.run_job()
+        self.assertIn("- [x] approve", self.github.issue["body"])
+        self.assertIn("A third one.", self.github.issue["body"])
+        self.assertEqual(self.github.comments[-1], "New lessons are waiting for you: 1.")
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+
+    def test_someone_elses_edit_drops_a_tick_that_was_waiting(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.run_job()
+        self.github.edit(self.github.issue["body"] + "\nMore.", BOT)
+        self.assertIn("refused", self.run_job())
+        self.settle()
+        self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
+
+    def test_a_tick_the_job_neither_saw_nor_finds_an_edit_for_is_refused(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), BOT)
+        self.store.write(board.DASHBOARD_KEY, {"issue": 1, "writtenAt": self.github.issue["changed"]})
+        self.assertIn("refused", self.run_job())
+        self.assertEqual(self.decisions()["approved"], {})
+
+    def test_the_maintainers_tick_approves_and_can_be_taken_back(self):
+        self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
+        self.settle()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
+        waiting, archive = self.github.issue["body"].split("## Archive (1 decided)")
+        self.assertNotIn(mark(), waiting)
+        self.assertIn("<summary>Approved (1)</summary>\n\n- [ ] take back", archive)
         self.github.edit(self.github.issue["body"].replace("- [ ] take back", "- [x] take back"), OWNER)
+        self.run_job()
+        self.assertEqual(self.decisions()["approved"], {mark(): RCA})
         self.run_job()
         self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
         self.assertIn("## Waiting for you (1)", self.github.issue["body"])
 
     def test_the_maintainers_tick_rejects(self):
         self.github.edit(tick(self.github.issue["body"], "reject"), OWNER)
-        self.run_job()
+        self.settle()
         self.assertEqual(self.decisions(), {"approved": {}, "denied": {mark(): RCA}})
 
     def test_a_tick_by_anyone_else_is_refused_and_cleared(self):
@@ -108,6 +187,7 @@ class DashboardTests(unittest.TestCase):
             with self.subTest(editor=editor):
                 self.github.edit(tick(self.github.issue["body"], "approve"), editor)
                 self.assertIn("refused", self.run_job())
+                self.settle()
                 self.assertEqual(self.decisions()["approved"], {})
                 self.assertNotIn("[x]", self.github.issue["body"])
 
@@ -132,12 +212,12 @@ class DashboardTests(unittest.TestCase):
         self.store.data.clear()
         self.assertIn("unchanged", self.run_job())
         self.github.edit(tick(self.github.issue["body"], "approve"), OWNER)
-        self.run_job()
+        self.settle()
         self.assertEqual(self.decisions()["approved"], {mark(): RCA})
 
     def test_approve_and_reject_together_decide_nothing(self):
         self.github.edit(tick(tick(self.github.issue["body"], "approve"), "reject"), OWNER)
-        self.run_job()
+        self.settle()
         self.assertEqual(self.decisions(), {"approved": {}, "denied": {}})
         self.assertNotIn("[x]", self.github.issue["body"])
 
@@ -177,7 +257,7 @@ class DashboardTests(unittest.TestCase):
         with patch.object(self.github, "read", read):
             self.assertIn("next run", self.run_job())
         self.assertEqual(self.github.issue["body"], ticked)
-        self.run_job()
+        self.settle()
         self.assertEqual(self.decisions()["approved"], {mark(): RCA})
 
     def test_a_long_list_stays_within_githubs_limit_and_says_what_is_left(self):

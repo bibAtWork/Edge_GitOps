@@ -163,12 +163,15 @@ agent's memory; it can also store none.
 No agent decides what it learns. A stored lesson reaches an investigation only
 after the maintainer approved that exact text on the lessons dashboard, an issue
 titled "CAO lessons dashboard" in the private repository `bibAtWork/cao-lessons`.
-Tick `approve` or `reject`; `take back` returns a decision to the waiting list.
-A rewritten lesson counts as a new one.
+Tick `approve` or `reject`. A box counts once two runs in a row have seen it, 15
+to 30 minutes later; untick it before that to undo a misclick. The lesson then
+moves to the issue's archive, where `take back` returns it to the waiting list. A rewritten lesson counts as a new
+one.
 
 The `cao-lesson-dashboard` CronJob rewrites the issue every 15 minutes. No agent
 runs in it. It takes over a tick only if every change to the issue since it last
-wrote it was made by the maintainer, and writes the decisions to the ConfigMap
+wrote it was made by the maintainer, keeps a box ticked only after it has seen
+that tick itself, and writes the decisions to the ConfigMap
 `cao-lesson-decisions`, which the agents' pod mounts read-only. After a cluster
 rebuild the ConfigMap is empty again and every lesson waits for a new decision.
 
