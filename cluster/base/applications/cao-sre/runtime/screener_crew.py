@@ -7,7 +7,7 @@ import time
 from cao_workflow import emit_output, get_inputs, step
 
 sys.path.insert(0, "/config")
-from crew_handoff import RUN_DEADLINE, paths, run_stage
+from crew_handoff import RETROSPECT_TIMEOUT, RUN_DEADLINE, paths, run_stage
 from screener_context import validate_packet
 from native_learning import report_outcome
 from recovery import register
@@ -40,7 +40,7 @@ rca = run_stage(step, "screener-rca-codex",
                 incident_id, "rca", packet_path, validate_packet, 600, deadline)
 register(packet_path, rca_path, incident_id)
 report_outcome(incident_id, rca, agent_profile="screener-rca-codex")
-remaining = min(120, int(deadline - time.monotonic()))
+remaining = min(RETROSPECT_TIMEOUT, int(deadline - time.monotonic()))
 if remaining > 0:
     step("opencode_cli", "retrospector",
          f"Review native CAO outcomes for session {incident_id}, workflow screener_crew, "

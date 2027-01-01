@@ -200,6 +200,15 @@ class IncidentReplayTests(unittest.TestCase):
             crew_controller.complete(record, OBSERVED)
             self.assertEqual(record["reason"], "rca:invalid_rca_fields")
 
+    def test_repair_gets_its_full_timeout_within_the_run_deadline(self):
+        incident = "screener-20261201T010000Z-00000000"
+        with tempfile.TemporaryDirectory() as temporary:
+            step = Mock()
+            with self.assertRaisesRegex(crew_handoff.HandoffError, "missing_handoff"):
+                crew_handoff.run_stage(step, "triage", "Investigate.", incident, "triage", "fixture",
+                                       Mock(), 420, time.monotonic() + 1200, Path(temporary))
+            self.assertEqual(step.call_args_list[-1].kwargs["timeout"], 180)
+
     def test_expired_evidence_skips_repair(self):
         with tempfile.TemporaryDirectory() as temporary:
             step = Mock()
