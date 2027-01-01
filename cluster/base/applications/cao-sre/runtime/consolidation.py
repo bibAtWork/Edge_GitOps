@@ -23,10 +23,13 @@ RETRY = 3600
 # lost its agent, for example because a rollout replaced the pod.
 STALE = 1800
 ATTEMPTS = 3
+# Fewer lessons than this are short enough to leave alone. Asked to merge three
+# general rules, the model thought for ten minutes and answered nothing.
+MIN_LESSONS = 4
 RUN_ID = re.compile(r"consolidate-[0-9]+")
 INSTRUCTIONS = (
     "This is a consolidation, not the retrospection of a session: there are no outcomes to "
-    "list. Below are the stored lessons of each investigator with their keys. Where two or more "
+    "list. Below are the stored lessons of one investigator with their keys. Where two or more "
     "of them are instances of one general rule, store that rule with store_lesson for that "
     "investigator's agent profile: 'When <situation>, <action>', then 'Applies when: "
     "<trigger>', under 400 characters, naming no incident, session or task and no date, time or "
@@ -58,7 +61,7 @@ def candidates(found, decided):
 
 
 def mergeable(found, decided):
-    return {agent: items for agent, items in candidates(found, decided).items() if len(items) > 1}
+    return {agent: items for agent, items in candidates(found, decided).items() if len(items) >= MIN_LESSONS}
 
 
 def approved_narrow(found, decided):
@@ -73,13 +76,11 @@ def due(state, found, decided, now):
     return bool(set(approved_narrow(found, decided)) - set(state.get("seen", [])))
 
 
-def prompt(found, decided):
-    return INSTRUCTIONS + "".join(
-        f"\nLessons of {agent}:\n" + "".join(
-            f"- key {item['key']}: "
-            f"{' '.join(lessons.redact(lessons.split_replaces(item['text'])[0]).split())}\n"
-            for item in items)
-        for agent, items in mergeable(found, decided).items())
+def prompt(found, decided, agent):
+    return INSTRUCTIONS + f"\nLessons of {agent}:\n" + "".join(
+        f"- key {item['key']}: "
+        f"{' '.join(lessons.redact(lessons.split_replaces(item['text'])[0]).split())}\n"
+        for item in candidates(found, decided)[agent])
 
 
 def load(path):
