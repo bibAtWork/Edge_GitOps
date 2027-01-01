@@ -1,11 +1,13 @@
 """The weekly consolidation runs only after new approvals and only proposes."""
 
+import io
 import json
+import runpy
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 import consolidation
@@ -31,43 +33,73 @@ def decided(approved=(), denied=(), replaced=()):
             "replaced": {m: {} for m in replaced}}
 
 
-TWO = found(one="First.", two="Second.")
+FOUR = found(one="First.", two="Second.", three="Third.", four="Fourth.")
 APPROVED = decided(approved=[mark("one", "First.")])
 
 
 class ConsolidationTests(unittest.TestCase):
     def test_it_is_due_once_a_lesson_was_approved_and_a_week_has_passed(self):
-        self.assertTrue(consolidation.due({}, TWO, APPROVED, NOW))
-        self.assertFalse(consolidation.due({"ranAt": NOW - WEEK + 60}, TWO, APPROVED, NOW))
-        self.assertTrue(consolidation.due({"ranAt": NOW - WEEK}, TWO, APPROVED, NOW))
-        self.assertFalse(consolidation.due({"retryAfter": NOW + 1}, TWO, APPROVED, NOW))
+        self.assertTrue(consolidation.due({}, FOUR, APPROVED, NOW))
+        self.assertFalse(consolidation.due({"ranAt": NOW - WEEK + 60}, FOUR, APPROVED, NOW))
+        self.assertTrue(consolidation.due({"ranAt": NOW - WEEK}, FOUR, APPROVED, NOW))
+        self.assertFalse(consolidation.due({"retryAfter": NOW + 1}, FOUR, APPROVED, NOW))
 
     def test_it_is_not_due_without_something_new_to_merge(self):
-        self.assertFalse(consolidation.due({}, TWO, decided(), NOW))
-        self.assertFalse(consolidation.due({}, found(one="First."), APPROVED, NOW))
-        self.assertFalse(consolidation.due({"seen": [mark("one", "First.")]}, TWO, APPROVED, NOW))
+        self.assertFalse(consolidation.due({}, FOUR, decided(), NOW))
+        self.assertFalse(consolidation.due({"seen": [mark("one", "First.")]}, FOUR, APPROVED, NOW))
+        three = found(one="First.", two="Second.", three="Third.")
+        self.assertFalse(consolidation.due({}, three, APPROVED, NOW))
 
     def test_an_approved_general_rule_does_not_start_another_round(self):
         rule = "Both. Replaces: one."
-        lessons_now = found(rule=rule, two="Second.")
+        lessons_now = found(rule=rule, two="Second.", three="Third.", four="Fourth.")
         self.assertFalse(consolidation.due({}, lessons_now, decided(approved=[mark("rule", rule)]), NOW))
 
     def test_the_prompt_names_keys_and_leaves_out_what_was_rejected_or_retired(self):
-        lessons_now = found(one="First.", two="Second.", no="Rejected.", old="Retired.")
+        lessons_now = {**FOUR, **found(no="Rejected.", old="Retired.")}
         lessons_now["global/radius"] = [(STAMP, "Shared note.")]
-        lessons_now["agent/infra-triage-codex/other"] = [(STAMP, "Not an investigator.")]
+        lessons_now["agent/screener-rca-codex/theirs"] = [(STAMP, "Another investigator.")]
         text = consolidation.prompt(lessons_now, decided(
             approved=[mark("one", "First.")], denied=[mark("no", "Rejected.")],
-            replaced=[mark("old", "Retired.")]))
+            replaced=[mark("old", "Retired.")]), "infra-rca-codex")
         self.assertIn("- key one: First.\n", text)
         self.assertIn("- key two: Second.\n", text)
-        for absent in ("Rejected.", "Retired.", "Shared note.", "Not an investigator."):
+        for absent in ("Rejected.", "Retired.", "Shared note.", "Another investigator."):
             self.assertNotIn(absent, text)
 
     def test_a_rejected_rewrite_leaves_the_approved_version_on_offer(self):
-        lessons_now = {RCA + "one": [(STAMP, "First."), (STAMP, "Rewritten.")], RCA + "two": [(STAMP, "2.")]}
-        text = consolidation.prompt(lessons_now, decided(denied=[mark("one", "Rewritten.")]))
+        lessons_now = {**FOUR, RCA + "one": [(STAMP, "First."), (STAMP, "Rewritten.")]}
+        text = consolidation.prompt(lessons_now, decided(denied=[mark("one", "Rewritten.")]), "infra-rca-codex")
         self.assertIn("- key one: First.\n", text)
+
+    def workflow(self, failing=()):
+        """Run the workflow script with two investigators; the named ones' steps fail."""
+        stored = {**FOUR, **{f"agent/screener-rca-codex/{n}": [(STAMP, str(n))] for n in range(4)}}
+        asked = []
+
+        def step(provider, agent, text, **options):
+            investigator = options["step_id"].removeprefix("consolidate-")
+            asked.append((investigator, f"Lessons of {investigator}:" in text))
+            if investigator in failing:
+                raise RuntimeError("timeout")
+            return "stored"
+
+        shim = ModuleType("cao_workflow")
+        shim.step, shim.emit_output = step, lambda value: None
+        script = Path(consolidation.__file__).with_name("lesson_consolidation.py")
+        with patch.dict(sys.modules, {"cao_workflow": shim}), patch.object(lessons, "stored", return_value=stored), \
+                patch.object(lessons, "decisions", return_value=decided()), \
+                patch.object(sys, "stderr", io.StringIO()):
+            try:
+                runpy.run_path(str(script))
+            except SystemExit as exc:
+                return asked, exc.code
+        return asked, 0
+
+    def test_each_investigator_is_asked_alone_and_one_failure_spares_the_other(self):
+        both = [("infra-rca-codex", True), ("screener-rca-codex", True)]
+        self.assertEqual(self.workflow(), (both, 0))
+        self.assertEqual(self.workflow(failing=("infra-rca-codex",)), (both, 1))
 
     def start(self, home, returncode=0, now=NOW, status=None):
         """One look at the consolidation, with CAO answering as given."""
@@ -79,7 +111,7 @@ class ConsolidationTests(unittest.TestCase):
         run = Mock(side_effect=cao)
         path = home / "decisions.json"
         path.write_text(json.dumps(APPROVED), encoding="utf-8")
-        with patch.object(lessons, "stored", return_value=TWO), \
+        with patch.object(lessons, "stored", return_value=FOUR), \
                 patch.object(lessons, "hold_shared_notes") as held:
             result = consolidation.maybe_start(run, now=now, home=home, decisions=path)
         return result, run, held
@@ -146,7 +178,7 @@ class ConsolidationTests(unittest.TestCase):
             run = Mock()
             path = Path(directory) / "decisions.json"
             path.write_text(json.dumps(APPROVED), encoding="utf-8")
-            with patch.object(lessons, "stored", return_value=TWO), \
+            with patch.object(lessons, "stored", return_value=FOUR), \
                     patch.object(lessons, "hold_shared_notes", side_effect=OSError), \
                     self.assertRaises(OSError):
                 consolidation.maybe_start(run, now=NOW, home=Path(directory), decisions=path)
