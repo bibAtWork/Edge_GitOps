@@ -5,9 +5,11 @@ Runs as its own CronJob with no agent in it. It reads the lessons from CAO's sta
 volume, keeps one issue in a private repository up to date and writes the decisions
 to a ConfigMap that only this job may change.
 
-A tick counts only if every change to the issue since this job last wrote it was
-made by the maintainer. The job never writes a ticked box, so a tick that someone
-else added cannot pass.
+A lesson is decided once two runs in a row find the same boxes ticked, so a
+misclick can be undone before the second. A tick counts only if every change to
+the issue since this job last wrote it was made by the maintainer. The job keeps a
+box ticked only after it has seen that tick itself, so one that someone else added
+cannot pass.
 
 `--preview` prints the issue text and changes nothing.
 """
@@ -71,12 +73,20 @@ def parse(body):
     return boxes
 
 
-def trusted(issue, written_at, owner):
-    """Whether every change since this job last wrote the issue is the maintainer's."""
-    if not issue or not written_at:
+def trusted(issue, state, ticks, owner):
+    """Whether these ticks are the maintainer's.
+
+    Every change since this job last wrote the issue has to be the maintainer's.
+    Without any change, only ticks the job saw in its last run may be there.
+    """
+    written_at = state.get("writtenAt")
+    if not written_at:
         return False
     newer = [edit for edit in issue["edits"] if edit["at"] > written_at]
-    return bool(newer) and all(edit["by"] == owner for edit in newer)
+    if newer:
+        return all(edit["by"] == owner for edit in newer)
+    seen = state.get("seen", {})
+    return all(actions <= set(seen.get(mark, [])) for mark, actions in ticks.items())
 
 
 def apply(decided, boxes, names):
@@ -95,43 +105,50 @@ def apply(decided, boxes, names):
     return result
 
 
-def _entry(item):
+def _box(action, mark, ticked, label=None):
+    state = "x" if action in ticked.get(mark, ()) else " "
+    return f"- [{state}] {label or action} <!-- {action}:{mark} -->\n"
+
+
+def _entry(item, ticked):
     title, who = describe(item["lesson"])
     text = "<br>".join(html.escape(line) for line in lessons.redact(item["text"]).splitlines())
     mark = item["fingerprint"]
     return (f"### {title}\n{who} · {plain(item['written'][:10])}\n\n"
-            f"- [ ] approve <!-- approve:{mark} -->\n"
-            f"- [ ] reject <!-- reject:{mark} -->\n\n"
+            f"{_box('approve', mark, ticked)}{_box('reject', mark, ticked)}\n"
             # One line of escaped HTML: nothing an agent wrote can become a box.
             f"<details><summary>Full text</summary><blockquote>{text}</blockquote></details>\n\n")
 
 
-def render(waiting, decided):
-    """The issue body. It never contains a ticked box."""
+def render(waiting, decided, ticked=None):
+    """The issue body. Only the ticks still waiting for their second run are ticked."""
+    ticked = ticked or {}
     order = sorted(waiting, key=lambda item: item["lesson"])
-    body = ("Tick a box to decide. The list updates within 15 minutes, and only your own "
-            "ticks count. Agents get only approved lessons.\n\n"
+    body = ("Tick a box to decide. It counts once two runs in a row have seen it, after 15 to "
+            "30 minutes, and the lesson then moves to the archive. Untick it before that to "
+            "undo. Only your own ticks count, and agents get only approved lessons.\n\n"
             f"## Waiting for you ({len(order)})\n\n")
     shown = 0
     for item in order:
-        entry = _entry(item)
+        entry = _entry(item, ticked)
         if len(body) + len(entry) > PENDING_LIMIT:
             continue
         body += entry
         shown += 1
     if shown < len(order):
         body += f"{len(order) - shown} more appear once you have decided some of these.\n\n"
+    body += f"## Archive ({len(decided['approved']) + len(decided['denied'])} decided)\n\n"
     for key, heading in (("approved", "Approved"), ("denied", "Rejected")):
         rows = sorted((name, mark) for mark, name in decided[key].items())
-        body += f"## {heading} ({len(rows)})\n\n"
+        body += f"<details><summary>{heading} ({len(rows)})</summary>\n\n"
         for index, (name, mark) in enumerate(rows):
             title, who = describe(name)
-            row = f"- [ ] take back · {title} ({who}) <!-- revoke:{mark} -->\n"
+            row = _box("revoke", mark, ticked, f"take back · {title} ({who})")
             if len(body) + len(row) > BODY_LIMIT:
                 body += f"{len(rows) - index} more are not shown.\n"
                 break
             body += row
-        body += "\n"
+        body += "\n</details>\n\n"
     return body
 
 
@@ -194,48 +211,50 @@ class Dashboard:
 
 
 def run(dashboard, store, stored, owner=OWNER, app=""):
-    """Take over the ticks, then bring the issue up to date. Returns what happened."""
+    """Take over the confirmed ticks, then bring the issue up to date. Returns what happened."""
     decided, state = store.read()
     issue = dashboard.read(state["issue"]) if state.get("issue") else None
-    written_at = state.get("writtenAt") if issue else None
+    # What is known about an issue found another way is nothing.
+    known = state if issue else {}
     issue = issue or dashboard.find(app)
-    boxes = parse(issue["body"]) if issue else {}
-    refused = False
-    if any(boxes.values()):
-        if trusted(issue, written_at, owner):
-            names = {lessons.fingerprint(name, body): name
-                     for name, items in stored.items() for _, body in items}
-            changed = apply(decided, boxes, names)
-            if changed != decided:
-                decided = changed
-                store.write(DECISIONS_KEY, decided)
-        else:
-            refused = True
-    waiting = lessons.waiting(stored, decided)
-    body = render(waiting, decided)
+    ticks = {mark: actions for mark, actions in parse(issue["body"]).items() if actions} if issue else {}
+    refused = bool(ticks) and not trusted(issue, known, ticks, owner)
+    if refused:
+        ticks = {}
+    seen = known.get("seen", {})
+    confirmed = {mark: actions for mark, actions in ticks.items() if set(seen.get(mark, [])) == actions}
+    held = {mark: actions for mark, actions in ticks.items() if mark not in confirmed}
+    names = {lessons.fingerprint(name, body): name
+             for name, items in stored.items() for _, body in items}
+    changed = apply(decided, confirmed, names)
+    waiting = lessons.waiting(stored, changed)
+    body = render(waiting, changed, held)
+    remember = {mark: sorted(actions) for mark, actions in held.items()}
+    summary = f"{len(waiting)} lessons waiting" + (f", {len(held)} ticked once" if held else "")
     if not issue:
         number, written = dashboard.create(body)
-        store.write(DASHBOARD_KEY, {"issue": number, "writtenAt": written})
-        return f"created issue {number} with {len(waiting)} lessons waiting"
+        store.write(DASHBOARD_KEY, {"issue": number, "writtenAt": written, "seen": {}})
+        return f"created issue {number} with {summary}"
     if issue["body"].replace("\r\n", "\n") == body:
-        # No box is ticked, so this text is as good as one this job has just written.
-        baseline = {"issue": issue["number"], "writtenAt": issue["changed"]}
+        # Every tick in it was checked, so this text is as good as one just written.
+        baseline = {"issue": issue["number"], "writtenAt": issue["changed"], "seen": remember}
         if state != baseline:
             store.write(DASHBOARD_KEY, baseline)
-        return f"unchanged, {len(waiting)} lessons waiting"
+        return f"unchanged, {summary}"
     latest = dashboard.read(issue["number"])
     if not latest or latest["changed"] != issue["changed"]:
         return "the issue changed while it was being read; the next run takes it"
+    if changed != decided:
+        store.write(DECISIONS_KEY, changed)
     written = dashboard.update(issue["id"], body)
-    store.write(DASHBOARD_KEY, {"issue": issue["number"], "writtenAt": written})
+    store.write(DASHBOARD_KEY, {"issue": issue["number"], "writtenAt": written, "seen": remember})
     new = [mark for mark in parse(body) if mark not in parse(issue["body"])]
     if refused:
         dashboard.comment(issue["id"], "Ticks were not taken over, because the issue had been "
                           "changed by someone else since it was last written. Please tick again.")
     elif new:
         dashboard.comment(issue["id"], f"New lessons are waiting for you: {len(new)}.")
-    return f"updated, {len(waiting)} lessons waiting" + (", ticks refused" if refused else "")
-
+    return f"updated, {summary}" + (", ticks refused" if refused else "")
 
 class ConfigMapStore:
     """The decisions and the issue's bookkeeping, in the one ConfigMap this job may patch."""
