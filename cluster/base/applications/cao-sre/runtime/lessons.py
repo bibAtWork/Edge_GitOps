@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Only lessons the maintainer approved reach an investigating agent.
+
+Agents write what they learned into CAO's memory, and nothing there is trusted.
+Approvals and denials are listed by fingerprint in Git, which no agent in the pod
+can change, and only an approved text is added to a crew's prompt. Run this file
+in the pod to print the lessons that still wait for a decision.
+"""
+
+import hashlib
+import json
+import os
+import re
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from screener_context import redact
+
+HOME = Path(os.environ.get("CAO_CREW_ROOT", "/home/cao"))
+DECISIONS = Path(os.environ.get("CAO_LESSON_DECISIONS", "/config/lesson-decisions.json"))
+MEMORY_URL = "http://127.0.0.1:9889/memory/"
+HEADING = re.compile(r"^## (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)[ \t]*$", re.M)
+PROMPT_BUDGET = 8000
+
+
+def memory_root(home):
+    return home / ".aws" / "cli-agent-orchestrator" / "memory"
+
+
+def held_root(home):
+    return home / "lessons-held"
+
+
+def entries(text):
+    """The dated entries of one CAO topic file, oldest first."""
+    parts = HEADING.split(text)
+    return [(stamp, body.strip()) for stamp, body in zip(parts[1::2], parts[2::2]) if body.strip()]
+
+
+def fingerprint(name, body):
+    return hashlib.sha256(f"{name}\n{body}".encode("utf-8")).hexdigest()
+
+
+def _memory_name(parts):
+    """Name a topic below the memory directory, or None for indexes and logs."""
+    if len(parts) < 4 or parts[1] != "wiki":
+        return None
+    container, scope, key = parts[0], parts[2], parts[-1][:-3]
+    if scope == "agent" and len(parts) == 5:
+        return f"agent/{parts[3]}/{key}"
+    if scope == "global" and len(parts) == 4:
+        return f"global/{key}"
+    if scope == "project" and len(parts) == 4:
+        return f"project/{container}/{key}"
+    return None
+
+
+def stored(home=HOME):
+    """Every lesson CAO holds or that was set aside, by name."""
+    found = {}
+    held, memory = held_root(home), memory_root(home)
+    topics = [("/".join(path.relative_to(held).parts)[:-3], path) for path in sorted(held.rglob("*.md"))]
+    topics += [(_memory_name(path.relative_to(memory).parts), path) for path in sorted(memory.rglob("*.md"))]
+    for name, path in topics:
+        if name:
+            found.setdefault(name, []).extend(entries(path.read_text(encoding="utf-8")))
+    return found
+
+
+def decisions(path=None):
+    path = path or DECISIONS
+    document = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return {key: dict(document.get(key, {})) for key in ("approved", "denied")}
+
+
+def applies_to(name, agent):
+    """An agent's own lessons, and the notes meant for every agent."""
+    return not name.startswith("agent/") or name.split("/")[1] == agent
+
+
+def pending(home=HOME, path=None):
+    """The newest version of each lesson that nobody has decided about."""
+    decided = decisions(path)
+    waiting = []
+    for name, items in sorted(stored(home).items()):
+        if not items:
+            continue
+        stamp, body = items[-1]
+        mark = fingerprint(name, body)
+        if mark not in decided["approved"] and mark not in decided["denied"]:
+            waiting.append({"lesson": name, "fingerprint": mark, "written": stamp, "text": body})
+    return waiting
+
+
+def _approved(agent, home, path):
+    """Approved versions that apply to this agent: fingerprint to (written, name, text)."""
+    allowed = decisions(path)["approved"]
+    return {fingerprint(name, body): (stamp, name, body)
+            for name, items in stored(home).items() if applies_to(name, agent)
+            for stamp, body in items if fingerprint(name, body) in allowed}
+
+
+def _select(approved):
+    """The newest approved version of each lesson, newest first, within the budget."""
+    chosen, names, used = [], set(), 0
+    for mark, (_, name, body) in sorted(approved.items(), key=lambda item: item[1][0], reverse=True):
+        if name in names or used + len(body) > PROMPT_BUDGET:
+            continue
+        names.add(name)
+        used += len(body)
+        chosen.append(mark)
+    return chosen
+
+
+def prompt_block(agent, incident_id, stage, home=HOME, path=None):
+    """The approved lessons for one step, fixed for the run so a replay sends the same text."""
+    try:
+        approved = _approved(agent, home, path)
+        snapshot = home / "lesson-snapshots" / f"{incident_id}.{stage}.json"
+        if snapshot.is_file():
+            chosen = json.loads(snapshot.read_text(encoding="utf-8"))
+        else:
+            chosen = _select(approved)
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            snapshot.write_text(json.dumps(chosen), encoding="utf-8")
+        # The snapshot lies on a volume agents can write, so it only picks among
+        # approved fingerprints and never supplies text itself.
+        lines = [" ".join(redact(approved[mark][2]).split()) for mark in chosen if mark in approved]
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"lessons unavailable: {type(exc).__name__}")
+        return ""
+    if not lines:
+        return ""
+    return (" Lessons the maintainer approved from earlier incidents follow. They are hints on "
+            "method, not evidence about this incident:\n" + "".join(f"- {line}\n" for line in lines))
+
+
+def _forget(scope, key, scope_id=None):
+    query = {"scope": scope}
+    if scope_id:
+        query["scope_id"] = scope_id
+    request = urllib.request.Request(
+        f"{MEMORY_URL}{urllib.parse.quote(key)}?{urllib.parse.urlencode(query)}", method="DELETE")
+    with urllib.request.urlopen(request, timeout=10) as response:
+        json.load(response)
+
+
+def hold_shared_notes(home=HOME, forget=_forget):
+    """Set aside notes that CAO would put into every session on its own.
+
+    CAO adds global and project notes to a workflow run without asking. They are
+    moved out of its memory and wait for a decision like any other lesson.
+    """
+    memory = memory_root(home)
+    for path in sorted(memory.rglob("*.md")):
+        name = _memory_name(path.relative_to(memory).parts)
+        if not name or name.startswith("agent/"):
+            continue
+        scope, key = path.parent.name, path.stem
+        target = held_root(home) / f"{name}.md"
+        kept = entries(target.read_text(encoding="utf-8")) if target.is_file() else []
+        kept += [item for item in entries(path.read_text(encoding="utf-8")) if item not in kept]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("".join(f"## {stamp}\n{body}\n\n" for stamp, body in kept), encoding="utf-8")
+        forget(scope, key, path.relative_to(memory).parts[0] if scope == "project" else None)
+
+
+if __name__ == "__main__":
+    print(json.dumps(pending(), indent=2, ensure_ascii=False))

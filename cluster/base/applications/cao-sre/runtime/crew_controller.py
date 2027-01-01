@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from crew_handoff import HandoffError, RUN_DEADLINE, checked_handoff, outcome
+from lessons import hold_shared_notes
 from screener_context import validate_packet as validate_screener_packet
 from infra_context import validate_packet as validate_infra_packet
 from recovery import flush_pending
@@ -246,6 +247,12 @@ def main():
             record = json.loads(path.read_text(encoding="utf-8"))
             if record.get("state") not in ("queued", "waiting"):
                 continue
+            try:
+                hold_shared_notes()
+            except Exception as exc:
+                # Starting now could hand an agent a note nobody approved.
+                print(f"unapproved notes not held, starting nothing: {exc}", file=sys.stderr)
+                break
             try:
                 reconcile(record)
             except Exception as exc:

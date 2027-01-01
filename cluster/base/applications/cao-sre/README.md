@@ -155,10 +155,25 @@ failure records the stage and reason in the queue.
 CAO's native self-learning is enabled for this repeated workflow. Once the RCA
 handoff validates, the workflow writes one redacted, replay-safe outcome to
 CAO's SQLite outcome store and hands its session to the built-in retrospector.
-The retrospector may store an evidence-based investigation lesson in
-`screener-rca-codex` agent memory; it can also store none. The entrypoint sets
-`memory.injection.mode` to `v2`, without which CAO does not hand an agent its
-own lessons in later sessions. The former custom lesson files are removed.
+The retrospector may store an evidence-based investigation lesson in the RCA
+agent's memory; it can also store none.
+
+### Lesson approval
+
+No agent decides what it learns. A stored lesson reaches an investigation only
+after the maintainer approved that exact text in
+[lesson-decisions.json](runtime/lesson-decisions.json), which lists approved and
+denied lessons by fingerprint. The file is mounted read-only, so a change goes
+through a pull request, and a rewritten lesson counts as a new one. The crew
+workflow adds the approved lessons to the agent's prompt; CAO's own v2 injection
+stays off. Before a run starts, the controller moves global and project notes,
+which CAO would add on its own, out of its memory into `/home/cao/lessons-held`.
+To see what waits for a decision:
+
+```sh
+kubectl -n cao-sre exec deploy/cao-sre -- python3 /config/lessons.py
+```
+
 The separate deterministic recovery check stores only counters: a confirmed
 RCA cause appears as `verified_prior_causes` in a later packet only after two
 complete observations find its symptom absent. The cause and evidence are read
