@@ -35,7 +35,7 @@ install -m 0644 /config/screener-monitor.md /home/cao/.aws/cli-agent-orchestrato
 install -m 0644 /config/infra-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
 install -m 0644 /config/fredy-review.md /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
 install -m 0644 /config/screener-crew-controller.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-crew-controller.md
-# An investigation gets only the lessons approved in lesson-decisions.json, added by
+# An investigation gets only the lessons approved on the lessons dashboard, added by
 # the crew workflow. CAO's v2 injection would add every stored lesson unasked.
 cao config set memory.injection.mode v1 >/dev/null
 # The maintainer turned CAO's workflow approval off: the crew scripts reach the pod

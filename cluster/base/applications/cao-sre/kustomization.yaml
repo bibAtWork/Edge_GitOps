@@ -11,6 +11,7 @@ resources:
   - oidc-secret-referencegrant.yaml
   - pr-worker.yaml
   - monitoring.yaml
+  - lesson-dashboard.yaml
 configMapGenerator:
   - name: cao-sre-code
     namespace: cao-sre
@@ -29,7 +30,6 @@ configMapGenerator:
       - native_learning.py=runtime/native_learning.py
       - recovery.py=runtime/recovery.py
       - lessons.py=runtime/lessons.py
-      - lesson-decisions.json=runtime/lesson-decisions.json
       - metrics.py=runtime/metrics.py
       - terminal_log_retention.py=runtime/terminal_log_retention.py
       - crew_controller.py=runtime/crew_controller.py
@@ -64,6 +64,13 @@ configMapGenerator:
       - github_app.py=../cluster-maintainer/github_app.py
       - screener-pr-draft.md=profiles/screener-pr-draft.md
       - opencode-pr.json=runtime/opencode-pr.json
+  - name: cao-lesson-dashboard-code
+    namespace: cao-sre
+    files:
+      - lesson_dashboard.py=runtime/lesson_dashboard.py
+      - lessons.py=runtime/lessons.py
+      - screener_context.py=runtime/screener_context.py
+      - github_app.py=../cluster-maintainer/github_app.py
 generatorOptions:
   labels:
     app.kubernetes.io/part-of: cao-sre

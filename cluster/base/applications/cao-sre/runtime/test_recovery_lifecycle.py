@@ -294,14 +294,6 @@ class LessonApprovalTests(unittest.TestCase):
                                    time.monotonic() + 600, self.home)
         self.assertIn("Check the state first.", step.call_args.args[2])
 
-    def test_the_decisions_in_git_are_well_formed(self):
-        document = json.loads(Path(__file__).with_name("lesson-decisions.json").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(document), ["approved", "denied"])
-        self.assertFalse(set(document["approved"]) & set(document["denied"]))
-        for mark, name in [*document["approved"].items(), *document["denied"].items()]:
-            self.assertRegex(mark, r"\A[0-9a-f]{64}\Z")
-            self.assertRegex(name, r"\A(agent|global|project)/")
-
 
 if __name__ == "__main__":
     unittest.main()

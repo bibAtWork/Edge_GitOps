@@ -36,7 +36,9 @@ metadata:
   name: cao-sre
   namespace: cao-sre
   annotations:
-    reloader.stakater.com/auto: 'true'
+    # Only the Secret: a decision written to cao-lesson-decisions must not restart
+    # a running investigation. The code's ConfigMap rolls the pod by its hashed name.
+    secret.reloader.stakater.com/reload: cao-alert-webhook
 spec:
   replicas: 1
   strategy:
@@ -130,6 +132,9 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            - name: lesson-decisions
+              mountPath: /decisions
+              readOnly: true
       volumes:
         - name: state
           persistentVolumeClaim:
@@ -141,6 +146,9 @@ spec:
           configMap:
             name: cao-sre-code
             defaultMode: 0555
+        - name: lesson-decisions
+          configMap:
+            name: cao-lesson-decisions
 ---
 apiVersion: v1
 kind: Service

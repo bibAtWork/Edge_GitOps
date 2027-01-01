@@ -1,0 +1,131 @@
+# The lessons dashboard: an issue in a private repository on which the maintainer
+# approves or rejects what the agents learned. See README.md, "Lesson approval".
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cao-lesson-decisions
+  namespace: cao-sre
+  annotations:
+    # Created once. The dashboard job writes it from then on; Flux must not undo that.
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
+data:
+  lesson-decisions.json: '{"approved": {}, "denied": {}}'
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cao-lesson-dashboard
+  namespace: cao-sre
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cao-lesson-dashboard
+  namespace: cao-sre
+rules:
+  - apiGroups: ['']
+    resources: [configmaps]
+    resourceNames: [cao-lesson-decisions]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cao-lesson-dashboard
+  namespace: cao-sre
+subjects:
+  - kind: ServiceAccount
+    name: cao-lesson-dashboard
+    namespace: cao-sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cao-lesson-dashboard
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cao-lesson-dashboard
+  namespace: cao-sre
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app: cao-lesson-dashboard
+        spec:
+          serviceAccountName: cao-lesson-dashboard
+          automountServiceAccountToken: true
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          nodeSelector:
+            kubernetes.io/arch: amd64
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            # No agent runs here. It alone writes the decisions.
+            - name: dashboard
+              image: ghcr.io/bibatwork/cao-sre:v1.0.38@sha256:8f629ea794c8ca1102e1d463485c9982ac46fdf10db86bf6d8c293eebcb972ab
+              command: [python3, -B, /config/lesson_dashboard.py]
+              env:
+                - name: CAO_CREW_ROOT
+                  value: /state
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 25m, memory: 64Mi}
+                limits: {cpu: 250m, memory: 256Mi}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: state, mountPath: /state, readOnly: true}
+                - {name: github-app, mountPath: /github-app, readOnly: true}
+          volumes:
+            - name: config
+              configMap: {name: cao-lesson-dashboard-code, defaultMode: 0555}
+            - name: state
+              persistentVolumeClaim: {claimName: cao-sre-state, readOnly: true}
+            - name: github-app
+              secret: {secretName: github-proposer-app, defaultMode: 0440}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cao-lesson-dashboard-egress
+  namespace: cao-sre
+spec:
+  endpointSelector:
+    matchLabels:
+      app: cao-lesson-dashboard
+  egress:
+    - toEntities: [kube-apiserver]
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - {port: '53', protocol: UDP}
+            - {port: '53', protocol: TCP}
+    - toEntities: [world]
+      toPorts:
+        - ports:
+            - {port: '443', protocol: TCP}
