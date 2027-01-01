@@ -14,8 +14,12 @@ from pathlib import Path
 STATE = Path(os.environ.get("CAO_ALERT_STATE", "/home/cao/alert-state.json"))
 TOKEN = os.environ.get("CAO_ALERT_WEBHOOK_TOKEN", "")
 SCREENER = frozenset(("RealEstateScreenerUnavailable", "RealEstateScreenerFunctionalityFailed"))
+# Applications whose own alerts the investigator takes. An application is its namespace.
+APPLICATIONS = frozenset(("value-screener",))
+APP_ALERTS = frozenset(("ApplicationBroken", "ValueScreenerRunMissing"))
 INFRA = frozenset(("PlatformCanarySyntheticFailed", "RecoveryPointStale",
-                   "RecoveryOffsiteStale", "LonghornDiskNotReady", "LakehouseGoldStale", "PaperlessUnavailable"))
+                   "RecoveryOffsiteStale", "LonghornDiskNotReady", "LakehouseGoldStale",
+                   "PaperlessUnavailable")) | APP_ALERTS
 ALLOWED = SCREENER | INFRA
 # Grafana includes the full alert objects and a rendered message for up to ten alerts.
 MAX_BYTES = 64 * 1024
@@ -72,6 +76,9 @@ def apply_notification(state, payload, timestamp):
             raise ValueError("Invalid resource labels")
         if name.startswith("Recovery") and (not application or not dataset):
             # No target identity means the crew cannot establish what is stale.
+            continue
+        if name in APP_ALERTS and application not in APPLICATIONS:
+            # Not ours to read. Dropped here, so one bad label cannot stop the gate.
             continue
         key = name if name in SCREENER else f"{name}:{fingerprint}"
         previous = current.get(key, {})

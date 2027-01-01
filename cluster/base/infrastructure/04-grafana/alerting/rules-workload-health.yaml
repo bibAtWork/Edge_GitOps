@@ -20,7 +20,7 @@ alerting:
                   to: 0
                 datasourceUid: victoriametrics
                 model:
-                  expr: 'homelab:broken{signal!="job-failed"}'
+                  expr: 'homelab:broken{signal!="job-failed", namespace!="value-screener"}'
                   instant: true
                   range: false
                   refId: A

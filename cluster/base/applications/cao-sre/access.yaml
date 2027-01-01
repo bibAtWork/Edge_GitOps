@@ -110,6 +110,36 @@ roleRef:
   kind: Role
   name: cao-sre-infra-reader
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cao-sre-infra-reader
+  namespace: value-screener
+rules:
+  - apiGroups: ['']
+    resources: [pods, pods/log]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cao-sre-infra-reader
+  namespace: value-screener
+subjects:
+  - kind: ServiceAccount
+    name: cao-sre
+    namespace: cao-sre
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cao-sre-infra-reader
+---
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
