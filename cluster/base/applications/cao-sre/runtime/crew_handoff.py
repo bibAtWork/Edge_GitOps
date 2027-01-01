@@ -9,7 +9,8 @@ from screener_context import validate_handoff
 
 ROOT = Path(os.environ.get("CAO_CREW_ROOT", "/home/cao"))
 MAX_EVIDENCE_AGE = 30 * 60
-REPAIR_TIMEOUT = 120
+REPAIR_TIMEOUT = 180
+RETROSPECT_TIMEOUT = 180
 RUN_DEADLINE = 20 * 60
 
 
