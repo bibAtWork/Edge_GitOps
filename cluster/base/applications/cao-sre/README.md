@@ -215,10 +215,11 @@ access both harnesses' credentials.
 
 ## Workflow approval
 
-Since CAO 2.7.0 a script workflow runs only after its plan is approved with
-`cao workflow approve <plan_id>`. The approval is tied to the workflow script and
-the installed agent profiles, so it is needed again after either changes. Until
-then the controller marks queued incidents `needs_review`.
+CAO 2.7.0 and later run a script workflow only after its plan is approved. The
+maintainer turned this off (`workflow.require_approval` is `false`, set by the
+entrypoint): the crew scripts reach the pod through reviewed pull requests, and
+agents run as the same user as CAO, so the step would not hold them back. Lessons
+have their own approval, described above.
 
 ## Build and deployment
 
