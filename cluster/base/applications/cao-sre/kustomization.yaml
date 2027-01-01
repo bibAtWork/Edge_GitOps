@@ -70,6 +70,7 @@ configMapGenerator:
     namespace: cao-sre
     files:
       - lesson_dashboard.py=runtime/lesson_dashboard.py
+      - lesson_report.py=runtime/lesson_report.py
       - lessons.py=runtime/lessons.py
       - recovery.py=runtime/recovery.py
       - screener_context.py=runtime/screener_context.py

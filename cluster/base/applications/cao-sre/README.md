@@ -181,6 +181,11 @@ are approved but no longer in CAO's memory. Each approved lesson says how many
 investigations received it and what became of their symptom. As every lesson that
 fits goes to every investigation, that is no proof that a lesson helped.
 
+When an investigation ends, the same job comments once on the issue: how many
+approved lessons its root-cause step got, whether its files passed validation,
+whether the cause was confirmed, whether the retrospective ran and what was
+written meanwhile, and what of that did not work.
+
 Such rules are looked for at most once a week. The crew controller starts the
 `lesson_consolidation` workflow while no investigation is open, and only after a
 lesson was approved that it has not looked at yet. The retrospector proposes; the
