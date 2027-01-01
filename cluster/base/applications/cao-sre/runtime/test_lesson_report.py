@@ -65,6 +65,33 @@ class ReportTests(unittest.TestCase):
     def comment(self):
         return self.github.comment.call_args.args[1]
 
+    def handoff(self, **fields):
+        self.put(f"handoffs/{INCIDENT}-rca.json", {
+            "summary": "The job failed.", "hypotheses": [{"cause": "Rate limit"}],
+            "recommended_checks": ["Read the job"], **fields})
+
+    def test_the_finding_is_quoted_so_that_nothing_in_it_renders(self):
+        self.investigation()
+        self.handoff(summary="``` @someone ![x](https://example.org/?q=1) password=hunter2",
+                     recommended_checks=["a", "b", "c", "d"])
+        self.announce(Store(reported=[]))
+        text = self.comment()
+        block = text.split("```text\n", 1)[1].split("\n```", 1)[0]
+        self.assertEqual(text.count("```"), 2)
+        self.assertIn("@someone", block)
+        self.assertIn("password=[REDACTED]", block)
+        self.assertNotIn("hunter2", text)
+        self.assertIn("Likely cause: Rate limit", block)
+        self.assertIn("Check: c", block)
+        self.assertNotIn("Check: d", block)
+
+    def test_an_unvalidated_finding_is_not_shown(self):
+        self.investigation()
+        self.handoff()
+        self.put(f"handoffs/{INCIDENT}-rca.validation.json", {"status": "failed"})
+        self.announce(Store(reported=[]))
+        self.assertNotIn("investigator found", self.comment())
+
     def test_a_clean_investigation_is_reported_once(self):
         self.investigation()
         store = Store(reported=[])
