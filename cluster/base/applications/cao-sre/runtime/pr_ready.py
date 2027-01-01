@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Merge only bounded private screener PRs after deterministic CI gates."""
+"""Mark a small, passing private screener fix ready for review. Nothing here merges.
+
+Agents draft a fix; rules decide whether it is worth a person's time; a person merges.
+What an agent says about its own work does not count.
+"""
 
 import json
 import hashlib
@@ -38,20 +42,14 @@ def safe_change(files):
 
 
 def ready(record, handoff, pr, files):
-    hypotheses = handoff.get("hypotheses") or []
-    confidence = hypotheses[0].get("confidence") if hypotheses and isinstance(hypotheses[0], dict) else None
     checks = pr.get("statusCheckRollup") or []
     passed = {item.get("name") for item in checks if item.get("conclusion") == "SUCCESS"}
     return (record.get("repo") == REPO and record.get("number") == pr.get("number")
-            and record.get("agent_tests_passed") is True
-            and isinstance(record.get("agent_fix_confidence"), (int, float))
-            and record["agent_fix_confidence"] >= 0.95
             and pr.get("state") == "OPEN" and pr.get("mergeable") == "MERGEABLE"
             and pr.get("headRefName") == f"cao-sre/{handoff['incident_id']}"
             and pr.get("baseRefName") == "main"
             and pr.get("headRefOid") == record.get("head_oid")
-            and isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
-            and confidence >= 0.95 and {"tests / test", "container"} <= passed
+            and {"tests / test", "container"} <= passed
             and all(item.get("status") == "COMPLETED" for item in checks)
             and all(item.get("conclusion") in ("SUCCESS", "SKIPPED") for item in checks)
             and safe_change(files))
@@ -61,7 +59,7 @@ def reconcile():
     for path in sorted(STATE.glob("*.json")):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if record.get("state") not in ("open", "ready") or record.get("repo") != REPO:
+            if record.get("state") != "open" or record.get("repo") != REPO:
                 continue
             incident = record["incident_id"]
             if path.stem != incident:
@@ -78,21 +76,13 @@ def reconcile():
             files = json.loads(command("api", f"repos/{REPO}/pulls/{number}/files", "--paginate"))
             if not ready(record, handoff, pr, files):
                 continue
-            if record["state"] == "open":
-                if pr["isDraft"]:
-                    command("pr", "ready", str(number), "--repo", REPO)
-                record["state"] = "ready"
-                path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-                continue  # Re-evaluate checks after the ready-for-review event.
             if pr["isDraft"]:
-                continue
-            command("pr", "merge", str(number), "--repo", REPO, "--squash",
-                    "--delete-branch", "--match-head-commit", record["head_oid"])
-            record["state"] = "merged"
+                command("pr", "ready", str(number), "--repo", REPO)
+            record["state"] = "ready"
             path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-            print(f"Merged verified private PR {number} for {incident}")
+            print(f"Private PR {number} for {incident} is ready for review")
         except (KeyError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            print(f"PR merge deferred for {path.name}: {type(exc).__name__}", file=sys.stderr)
+            print(f"PR readiness check deferred for {path.name}: {type(exc).__name__}", file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -70,12 +70,8 @@ def agent_result(path):
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"tests_passed": False, "fix_confidence": 0, "tests": "not reported"}
-    confidence = result.get("fix_confidence")
-    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool) or not 0 <= confidence <= 1:
-        confidence = 0
+        return {"tests_passed": False, "tests": "not reported"}
     return {"tests_passed": result.get("tests_passed") is True,
-            "fix_confidence": confidence,
             "tests": str(result.get("tests", "not reported"))[:150].replace("\n", " ")}
 
 
@@ -112,8 +108,8 @@ def publish():
                               "--state", "open", "--json", "number,url,headRefOid", "--limit", "2"))
     if existing:
         # A prior partial run may have published different code. Never grant
-        # that existing head the new agent's confidence or test result.
-        result = {"tests_passed": False, "fix_confidence": 0, "tests": "prior PR"}
+        # that existing head the new agent's test result.
+        result = {"tests_passed": False, "tests": "prior PR"}
     if not existing:
         run("git", "switch", "-c", branch, cwd=CLEAN)
         run("git", "-c", "user.name=cao-sre-pr-worker",
@@ -123,7 +119,7 @@ def publish():
         body = (f"CAO RCA incident: `{incident}`. The agent proposed a focused fix.\n\n"
                 f"Changed files: {', '.join(paths)}.\n"
                 f"Agent-reported tests passed: {result['tests_passed']}.\n\n"
-                "This draft needs review unless the private-repository deterministic merge gate passes.\n")
+                "A person reviews and merges it.\n")
         body_path = Path("/workspace/pr-body.md")
         body_path.write_text(body, encoding="utf-8")
         run("gh", "pr", "create", "--draft", "--repo", repo, "--base", base,

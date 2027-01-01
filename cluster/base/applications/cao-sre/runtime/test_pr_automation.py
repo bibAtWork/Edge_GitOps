@@ -1,5 +1,6 @@
-"""Fail-closed checks for CAO's automatic PR and private merge path."""
+"""Fail-closed checks for CAO's automatic PR path: it drafts and marks ready, it never merges."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ from unittest.mock import patch
 
 import pr_queue
 from pr_gate import validate
-from pr_merge import ready, safe_change
+import pr_ready
+from pr_ready import ready, safe_change
 from pr_publish import agent_result, changed_files
 
 
@@ -87,10 +89,9 @@ class PRAutomationTests(unittest.TestCase):
             (self.state / f"{INCIDENT}.json").unlink()
             self.assertEqual(list(pr_queue.candidates(completed + 25 * 3600)), [])
 
-    def test_auto_merge_requires_exact_head_ci_and_small_safe_diff(self):
+    def test_ready_for_review_requires_exact_head_ci_and_small_safe_diff(self):
         record = {"repo": "bibAtWork/real-estate-screener", "number": 42,
-                  "head_oid": "abc", "agent_tests_passed": True,
-                  "agent_fix_confidence": 0.98}
+                  "head_oid": "abc"}
         pr = {"number": 42, "state": "OPEN", "mergeable": "MERGEABLE",
               "headRefName": f"cao-sre/{INCIDENT}", "headRefOid": "abc",
               "baseRefName": "main", "statusCheckRollup": [
@@ -101,9 +102,6 @@ class PRAutomationTests(unittest.TestCase):
         self.assertTrue(ready(record, handoff(), pr, files))
         self.assertFalse(ready(record, handoff(), {**pr, "headRefOid": "new"}, files))
         self.assertFalse(ready(record, handoff(), {**pr, "statusCheckRollup": []}, files))
-        self.assertFalse(ready({**record, "agent_tests_passed": False}, handoff(), pr, files))
-        self.assertFalse(ready(record, {**handoff(), "hypotheses": [
-            {"confidence": 0.8}]}, pr, files))
         self.assertFalse(ready(record, handoff(), pr, [{"filename": ".github/workflows/build.yml",
                                                         "status": "modified", "additions": 1}]))
         self.assertFalse(safe_change([{"filename": "src/auth/login.js", "status": "modified",
@@ -126,8 +124,33 @@ class PRAutomationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             changed_files(source, clean, ("src/",))
 
-    def test_missing_agent_result_cannot_authorize_merge(self):
-        self.assertEqual(agent_result(self.root / "missing.json")["fix_confidence"], 0)
+    def test_missing_agent_result_reports_no_passed_tests(self):
+        self.assertFalse(agent_result(self.root / "missing.json")["tests_passed"])
+
+    def test_a_passing_fix_is_marked_ready_and_never_merged(self):
+        record = {"repo": pr_ready.REPO, "number": 42, "head_oid": "abc", "state": "open",
+                  "incident_id": INCIDENT,
+                  "handoff_sha256": hashlib.sha256(self.handoff.read_bytes()).hexdigest()}
+        (self.state / f"{INCIDENT}.json").write_text(json.dumps(record), encoding="utf-8")
+        pr = {"number": 42, "state": "OPEN", "isDraft": True, "mergeable": "MERGEABLE",
+              "headRefName": f"cao-sre/{INCIDENT}", "headRefOid": "abc", "baseRefName": "main",
+              "statusCheckRollup": [{"name": name, "status": "COMPLETED", "conclusion": "SUCCESS"}
+                                    for name in ("tests / test", "container")]}
+        files = [{"filename": "src/parser.js", "status": "modified", "additions": 4,
+                  "deletions": 2, "patch": "@@ -1 +1 @@"}]
+        calls = []
+
+        def command(*args):
+            calls.append(args)
+            return json.dumps(files if args[0] == "api" else pr)
+
+        with patch.object(pr_ready, "STATE", self.state), patch.object(pr_ready, "HANDOFFS", self.handoffs), \
+                patch.object(pr_ready, "REPORTS", self.reports), patch.object(pr_ready, "command", command):
+            pr_ready.reconcile()
+            pr_ready.reconcile()
+        self.assertEqual([args[:2] for args in calls if args[1] != "view" and args[0] != "api"], [("pr", "ready")])
+        saved = json.loads((self.state / f"{INCIDENT}.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["state"], "ready")
 
 
 if __name__ == "__main__":
