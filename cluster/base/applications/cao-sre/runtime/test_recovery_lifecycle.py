@@ -283,6 +283,22 @@ class LessonApprovalTests(unittest.TestCase):
         with self.assertRaises(OSError):
             lessons.hold_shared_notes(self.home, Mock(side_effect=OSError("refused")))
 
+    def test_the_retrospector_is_told_to_generalise_and_what_exists(self):
+        self.agent_lesson("Check the state first.")
+        self.agent_lesson("Screener only.", agent="screener-rca-codex")
+        brief = lessons.retrospect_brief(self.RCA, INFRA, self.home)
+        self.assertIn("Leave out incident and session IDs", brief)
+        self.assertIn("- Check the state first.", brief)
+        self.assertNotIn("Screener only.", brief)
+        self.agent_lesson("Written during this run.", key="later")
+        self.assertEqual(lessons.retrospect_brief(self.RCA, INFRA, self.home), brief)
+
+    def test_both_crews_hand_the_retrospector_that_brief(self):
+        for crew, agent in (("infra_crew.py", "infra-rca-codex"), ("screener_crew.py", "screener-rca-codex")):
+            with self.subTest(crew):
+                source = Path(__file__).with_name(crew).read_text(encoding="utf-8")
+                self.assertIn(f'+ retrospect_brief("{agent}", incident_id),', source.split('"retrospector",')[1])
+
     def test_the_crew_step_carries_the_approved_lesson(self):
         self.agent_lesson("Check the state first.")
         self.decide("approved", f"agent/{self.RCA}/check-state", "Check the state first.")
