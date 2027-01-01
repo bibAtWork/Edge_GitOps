@@ -25,7 +25,7 @@ alerting:
                       kube_cronjob_status_last_successful_time{namespace="value-screener", cronjob="value-screener-daily"}
                       or
                       kube_cronjob_created{namespace="value-screener", cronjob="value-screener-daily"}
-                    )) > bool 93600)
+                    )) > bool 129600)
                     or absent(kube_cronjob_created{namespace="value-screener", cronjob="value-screener-daily"})
                   instant: true
                   range: false
@@ -55,7 +55,7 @@ alerting:
             execErrState: Error
             for: 15m
             annotations:
-              summary: No successful value-screener run for more than 26 hours
+              summary: No successful value-screener run for more than 36 hours
               description: >-
                 Check the CronJob value-screener-daily and its latest Job in the value-screener
                 namespace. The runbook is docs/runbooks/value-screener.md.
