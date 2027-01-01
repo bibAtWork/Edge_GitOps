@@ -38,6 +38,9 @@ install -m 0644 /config/screener-crew-controller.md /home/cao/.aws/cli-agent-orc
 # An investigation gets only the lessons approved in lesson-decisions.json, added by
 # the crew workflow. CAO's v2 injection would add every stored lesson unasked.
 cao config set memory.injection.mode v1 >/dev/null
+# The maintainer turned CAO's workflow approval off: the crew scripts reach the pod
+# through reviewed pull requests. Without this CAO refuses to run them.
+cao config set workflow.require_approval false >/dev/null
 python3 /config/metrics.py &
 metrics_pid=$!
 python3 /config/terminal_log_retention.py &
