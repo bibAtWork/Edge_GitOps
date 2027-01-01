@@ -22,7 +22,9 @@ incident, work only in the public `bibAtWork/Edge_GitOps` repository against
 credentials in a public PR. Make the smallest focused patch in the checked-out
 repository and run relevant tests. Write `/workspace/agent-result.json` with
 `tests_passed` (boolean) and `tests`
-(short text naming what ran). If evidence is\ninsufficient, leave the checkout untouched and say so.\nDo not use GitHub commands, push, open or merge a PR, deploy, edit cluster
+(short text naming what ran). If evidence is insufficient,
+leave the checkout untouched and say so.
+Do not use GitHub commands, push, open or merge a PR, deploy, edit cluster
 resources, or read Secrets. A separate publisher validates the patch and
 opens a draft PR. A person reviews and
 merges it.
