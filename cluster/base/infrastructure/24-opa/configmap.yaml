@@ -79,7 +79,6 @@ data:
     # The screener has a narrow viewer exception below; its write API also
     # verifies the forwarded Keycloak JWT and checks each resource in PostgreSQL.
     admin_only_apps := {
-        "sre-agent.homelab.data-harness.org",
         "cao-sre.homelab.data-harness.org",
         "screener.homelab.data-harness.org",
         "value-screener.homelab.data-harness.org",

@@ -18,10 +18,26 @@ applied only after the platform operators are ready.
 The workload manifests pin the tested GHCR digest from the application build.
 It currently requires an amd64 node and a private GHCR pull credential. The
 SOPS-encrypted `ghcr-pull` source is stored under `cluster/base/secrets` and
-rendered into both application namespaces. See the SRE agent README for the
-token requirements and SOPS rotation procedure. The existing overlay build, SOPS
+rendered into both screener namespaces. The existing overlay build, SOPS
 enforcement, and platform contract checks reject missing or plaintext Secrets.
 Never commit a plaintext registry token to this public GitOps repository.
+
+To rotate it, use a classic GitHub PAT with `read:packages` and read access to the
+private screener packages, kept in a file outside this repository. On a trusted
+admin machine with the cluster's offline age identity (PowerShell, substitute your
+username and paths):
+
+```powershell
+$env:SOPS_AGE_KEY_FILE = 'C:\path\to\offline\age.key'
+$token = (Get-Content -LiteralPath 'C:\path\to\ghcr-token.txt' -Raw).Trim()
+$auth = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("YOUR_GITHUB_USERNAME:$token"))
+$config = @{auths = @{'ghcr.io' = @{auth = $auth}}} | ConvertTo-Json -Compress -Depth 4
+$config | ConvertTo-Json -Compress | sops set --value-stdin cluster/base/secrets/ghcr-pull-secret.yaml '["stringData"][".dockerconfigjson"]'
+Remove-Variable token, auth, config
+```
+
+Verify that fresh Pods can pull their images after rollout. Never use the Flux
+commit-status token for pulls.
 
 ## Database and migrations
 

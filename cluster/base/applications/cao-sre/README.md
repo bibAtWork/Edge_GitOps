@@ -1,7 +1,6 @@
 # CAO SRE crews for screener and infrastructure alerts
 
-This PoC is independent of the existing `sre-agent` API, Holmes worker,
-proposer, dashboard, scan and namespace. It has its own `cao-sre` namespace,
+It has its own `cao-sre` namespace,
 ServiceAccount, network policy, state volume and SOPS-encrypted GHCR pull
 Secret. The optional OpenCode model is free and requires no model API key.
 
