@@ -283,6 +283,12 @@ class LessonApprovalTests(unittest.TestCase):
         with self.assertRaises(OSError):
             lessons.hold_shared_notes(self.home, Mock(side_effect=OSError("refused")))
 
+    def test_the_list_of_replaced_lessons_is_not_sent_to_the_agent(self):
+        self.agent_lesson("Check the state. Replaces: one-thing, another.")
+        self.decide("approved", f"agent/{self.RCA}/check-state", "Check the state. Replaces: one-thing, another.")
+        self.assertIn("- Check the state.\n", self.block())
+        self.assertNotIn("Replaces", self.block())
+
     def test_the_retrospector_is_told_to_generalise_and_what_exists(self):
         self.agent_lesson("Check the state first.")
         self.agent_lesson("Screener only.", agent="screener-rca-codex")

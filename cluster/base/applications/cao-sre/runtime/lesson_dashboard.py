@@ -91,19 +91,54 @@ def trusted(issue, state, ticks, owner):
     return all(actions <= set(seen.get(mark, [])) for mark, actions in ticks.items())
 
 
-def apply(decided, boxes, names):
+def _restore(result, rule):
+    """Give back what a rule that is taken back had replaced."""
+    for mark, entry in list(result["replaced"].items()):
+        if entry["by"] == rule:
+            del result["replaced"][mark]
+            if entry["was"] == "approved":
+                result["approved"][mark] = entry["lesson"]
+
+
+def _retire(result, rule, name, body, found, spoken_for):
+    """Archive what a newly approved rule replaces, its own earlier versions included."""
+    for lesson in [name] + lessons.replaced_by(name, body, found):
+        marks = [lessons.fingerprint(lesson, text) for _, text in found[lesson]]
+        for mark in dict.fromkeys(marks):
+            if mark == rule or mark in spoken_for or mark in result["denied"] or mark in result["replaced"]:
+                continue
+            was = "approved" if mark in result["approved"] else ""
+            # An undecided version matters only if it is the one still waiting.
+            if not was and (lesson == name or mark != marks[-1]):
+                continue
+            result["approved"].pop(mark, None)
+            result["replaced"][mark] = {"lesson": lesson, "by": rule, "was": was}
+
+
+def apply(decided, boxes, found):
     """The decisions after the ticked boxes. Approve and reject together decide nothing."""
-    result = {key: dict(decided[key]) for key in ("approved", "denied")}
+    versions = {lessons.fingerprint(name, body): (name, body)
+                for name, items in found.items() for _, body in items}
+    result = {group: dict(decided.get(group, {})) for group in lessons.GROUPS}
+    spoken_for, rules = set(), []
     for mark, ticked in boxes.items():
         if "revoke" in ticked:
             for group in result.values():
                 group.pop(mark, None)
+            _restore(result, mark)
             continue
         chosen = ticked & set(VERDICTS)
-        if len(chosen) != 1 or mark not in names:
+        if len(chosen) != 1 or mark not in versions:
             continue
-        if mark not in result["approved"] and mark not in result["denied"]:
-            result[VERDICTS[chosen.pop()]][mark] = names[mark]
+        spoken_for.add(mark)
+        if not any(mark in result[group] for group in lessons.GROUPS):
+            verdict = VERDICTS[chosen.pop()]
+            result[verdict][mark] = versions[mark][0]
+            if verdict == "approved":
+                rules.append(mark)
+    # After every box, so that a lesson ticked by hand keeps the answer given to it.
+    for rule in rules:
+        _retire(result, rule, *versions[rule], found, spoken_for)
     return result
 
 
@@ -116,7 +151,9 @@ def _entry(item, ticked):
     title, who = describe(item["lesson"])
     text = "<br>".join(html.escape(line) for line in lessons.redact(item["text"]).splitlines())
     mark = item["fingerprint"]
-    return (f"### {title}\n**Agent:** {who}\n**Written:** {plain(item['written'][:10])}\n\n"
+    archives = " · ".join(describe(name)[0] for name in item.get("replaces", []))
+    archives = f"\n**Approving this archives:** {archives}" if archives else ""
+    return (f"### {title}\n**Agent:** {who}\n**Written:** {plain(item['written'][:10])}{archives}\n\n"
             f"{_box('approve', mark, ticked)}{_box('reject', mark, ticked)}\n"
             # One line of escaped HTML: nothing an agent wrote can become a box.
             f"<details><summary>Full text</summary><blockquote>{text}</blockquote></details>\n\n")
@@ -139,13 +176,19 @@ def render(waiting, decided, ticked=None):
         shown += 1
     if shown < len(order):
         body += f"{len(order) - shown} more appear once you have decided some of these.\n\n"
-    body += f"## Archive ({len(decided['approved']) + len(decided['denied'])} decided)\n\n"
-    for key, heading in (("approved", "Approved"), ("denied", "Rejected")):
-        rows = sorted((name, mark) for mark, name in decided[key].items())
+    replaced = decided.get("replaced", {})
+    names = {**decided["approved"], **{mark: entry["lesson"] for mark, entry in replaced.items()}}
+    body += f"## Archive ({sum(len(decided.get(group, {})) for group in lessons.GROUPS)} decided)\n\n"
+    for key, heading in (("approved", "Approved"), ("denied", "Rejected"), ("replaced", "Replaced")):
+        rows = sorted((entry["lesson"] if key == "replaced" else entry, mark)
+                      for mark, entry in decided.get(key, {}).items())
         body += f"<details><summary>{heading} ({len(rows)})</summary>\n\n"
         for index, (name, mark) in enumerate(rows):
             title, who = describe(name)
-            row = _box("revoke", mark, ticked, f"take back · {title} · agent: {who}")
+            label = f"take back · {title} · agent: {who}"
+            if key == "replaced" and replaced[mark]["by"] in names:
+                label += f" · replaced by {describe(names[replaced[mark]['by']])[0]}"
+            row = _box("revoke", mark, ticked, label)
             if len(body) + len(row) > BODY_LIMIT:
                 body += f"{len(rows) - index} more are not shown.\n"
                 break
@@ -226,9 +269,7 @@ def run(dashboard, store, stored, owner=OWNER, app=""):
     seen = known.get("seen", {})
     confirmed = {mark: actions for mark, actions in ticks.items() if set(seen.get(mark, [])) == actions}
     held = {mark: actions for mark, actions in ticks.items() if mark not in confirmed}
-    names = {lessons.fingerprint(name, body): name
-             for name, items in stored.items() for _, body in items}
-    changed = apply(decided, confirmed, names)
+    changed = apply(decided, confirmed, stored)
     waiting = lessons.waiting(stored, changed)
     body = render(waiting, changed, held)
     remember = {mark: sorted(actions) for mark, actions in held.items()}
@@ -276,7 +317,7 @@ class ConfigMapStore:
     def read(self):
         data = self._call("GET").get("data") or {}
         decided = json.loads(data.get(DECISIONS_KEY) or "{}")
-        return ({key: dict(decided.get(key, {})) for key in ("approved", "denied")},
+        return ({key: dict(decided.get(key, {})) for key in lessons.GROUPS},
                 json.loads(data.get(DASHBOARD_KEY) or "{}"))
 
     def write(self, key, value):
