@@ -208,8 +208,8 @@ access both harnesses' credentials.
    docker push ghcr.io/bibatwork/cao-sre:poc-1
    ```
 
-   Builds on `ops/talos_linux` are tagged `v1.0.<run number>`. Renovate lists a
-   newer version on its Dependency Dashboard and raises it once approved.
+   Builds on `ops/talos_linux` are tagged `v1.0.<run number>`. Renovate raises a
+   newer version as a pull request, which the cluster maintainer merges.
 
 2. The version and digest are pinned in `workloads.yaml` and `pr-worker.yaml`; the Deployment uses the
    independent `ghcr-pull` Secret in `cao-sre` to pull it. Reconcile through

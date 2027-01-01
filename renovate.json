@@ -51,6 +51,12 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Tool versions the cao-sre image installs (comment-driven).",
+      "managerFilePatterns": ["/^cluster/base/applications/cao-sre/Dockerfile$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\nARG \\w+_VERSION=(?<currentValue>[^\\s]+)"]
+    },
+    {
+      "customType": "regex",
       "description": "The Kyverno CLI the policy regression tests download: the release tag and the archive's SHA256, one pair per platform. Grouped with the controller images below, because the tests require the CLI of the deployed release.",
       "managerFilePatterns": [
         "/^scripts/ci/kyverno-cli-checksums\\.json$/"
@@ -286,12 +292,6 @@
       "matchDatasources": ["docker"],
       "matchPackageNames": ["/^ghcr\\.io\\/bibatwork\\//"],
       "minimumReleaseAge": null
-    },
-    {
-      "description": "A new cao-sre image can carry a new Node or tool runtime, so its digest update is only raised once approved on the Dependency Dashboard.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/bibatwork/cao-sre"],
-      "dependencyDashboardApproval": true
     },
     {
       "description": "Screener workload image fields are transformed from the single Kustomize newTag pin; only the Kustomize manager should update that version.",
