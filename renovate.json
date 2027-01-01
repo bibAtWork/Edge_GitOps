@@ -51,6 +51,12 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "Tool versions the cao-sre image installs (comment-driven).",
+      "managerFilePatterns": ["/^cluster/base/applications/cao-sre/Dockerfile$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\nARG \\w+_VERSION=(?<currentValue>[^\\s]+)"]
+    },
+    {
+      "customType": "regex",
       "description": "The Kyverno CLI the policy regression tests download: the release tag and the archive's SHA256, one pair per platform. Grouped with the controller images below, because the tests require the CLI of the deployed release.",
       "managerFilePatterns": [
         "/^scripts/ci/kyverno-cli-checksums\\.json$/"
@@ -288,12 +294,6 @@
       "minimumReleaseAge": null
     },
     {
-      "description": "A new cao-sre image can carry a new Node or tool runtime, so its digest update is only raised once approved on the Dependency Dashboard.",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["ghcr.io/bibatwork/cao-sre"],
-      "dependencyDashboardApproval": true
-    },
-    {
       "description": "Screener workload image fields are transformed from the single Kustomize newTag pin; only the Kustomize manager should update that version.",
       "matchManagers": ["kubernetes"],
       "matchPackageNames": ["ghcr.io/bibatwork/real-estate-screener"],
@@ -306,11 +306,6 @@
       "matchPackageNames": ["ghcr.io/bibatwork/value-screener"],
       "matchFileNames": ["cluster/base/applications/value-screener/*.yaml"],
       "enabled": false
-    },
-    {
-      "description": "The SRE API, Holmes, and OpenCode images are released under one version by a single source commit. Update all three together so a rollout never mixes incompatible workers and API versions.",
-      "matchPackageNames": ["/^ghcr\\.io\\/bibatwork\\/sre-agent-(api|holmes|opencode)$/"],
-      "groupName": "sre-agent"
     },
     {
       "description": "The PostgreSQL majors this platform runs. Releases within them arrive as pull requests, for every image that carries a server or a client. Adding or dropping a major is this one list (on both branches), and CI refuses a pinned version outside it. It does not move a database to another major.",

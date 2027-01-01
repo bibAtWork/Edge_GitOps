@@ -381,9 +381,7 @@ def check_keycloak_kubernetes_client():
 def check_private_app_secrets(profile, docs):
     """Rendered private images must have usable same-namespace Secret references."""
     required = {
-        ("sre-agent", "agent-auth"): ("Opaque", "API_TOKEN"),
-        ("sre-agent", "google-gemini-api-key"): ("Opaque", "api-key"),
-        ("sre-agent", "ghcr-pull"): ("kubernetes.io/dockerconfigjson", ".dockerconfigjson"),
+        ("lakehouse", "google-gemini-api-key"): ("Opaque", "api-key"),
         ("real-estate-screener", "ghcr-pull"):
             ("kubernetes.io/dockerconfigjson", ".dockerconfigjson"),
         ("value-screener", "ghcr-pull"):
@@ -402,10 +400,9 @@ def check_private_app_secrets(profile, docs):
             f"{profile}: Secret {identity} must encrypt {key}"
         assert secret.get("sops", {}).get("age"), f"{profile}: Secret {identity} lacks age metadata"
 
-    first = secrets[("sre-agent", "ghcr-pull")]
-    for namespace in ("real-estate-screener", "value-screener"):
-        other = secrets[(namespace, "ghcr-pull")]
-        assert first["stringData"][".dockerconfigjson"] == other["stringData"][".dockerconfigjson"], \
+    first = secrets[("real-estate-screener", "ghcr-pull")]
+    other = secrets[("value-screener", "ghcr-pull")]
+    assert first["stringData"][".dockerconfigjson"] == other["stringData"][".dockerconfigjson"], \
             f"{profile}: private namespaces must use the same GHCR credential source"
     assert secrets[("lakehouse", "lakehouse-s3")]["stringData"]["secret_access_key"].startswith("ENC[AES256_GCM,"), \
         f"{profile}: lakehouse S3 secret key is not encrypted"

@@ -13,6 +13,12 @@ cp /config/opencode.json /home/cao/.config/opencode/opencode.json
 cp /config/codex-sre.config.toml /home/cao/.codex/sre_observer.config.toml
 chmod 0600 /home/cao/.codex/sre_observer.config.toml
 python3 /config/render_profiles.py
+# CAO refuses to replace a copy that an older release left on the state volume without
+# recording its source, and that stops the start-up. The installs below recreate both.
+for profile in /home/cao/agent-profiles/*.md retrospector.md; do
+  rm -f "/home/cao/.aws/cli-agent-orchestrator/agent-context/$(basename "$profile")" \
+    "/home/cao/.aws/opencode/agents/$(basename "$profile")"
+done
 cao install /home/cao/agent-profiles/screener-triage.md
 cao install /home/cao/agent-profiles/screener-rca.md
 cao install /home/cao/agent-profiles/screener-triage-codex.md
@@ -29,6 +35,12 @@ install -m 0644 /config/screener-monitor.md /home/cao/.aws/cli-agent-orchestrato
 install -m 0644 /config/infra-monitor.md /home/cao/.aws/cli-agent-orchestrator/flows/infra-monitor.md
 install -m 0644 /config/fredy-review.md /home/cao/.aws/cli-agent-orchestrator/flows/fredy-review.md
 install -m 0644 /config/screener-crew-controller.md /home/cao/.aws/cli-agent-orchestrator/flows/screener-crew-controller.md
+# An investigation gets only the lessons approved in lesson-decisions.json, added by
+# the crew workflow. CAO's v2 injection would add every stored lesson unasked.
+cao config set memory.injection.mode v1 >/dev/null
+# The maintainer turned CAO's workflow approval off: the crew scripts reach the pod
+# through reviewed pull requests. Without this CAO refuses to run them.
+cao config set workflow.require_approval false >/dev/null
 python3 /config/metrics.py &
 metrics_pid=$!
 python3 /config/terminal_log_retention.py &

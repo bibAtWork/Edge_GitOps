@@ -44,6 +44,11 @@ loginWithEmailAllowed: true
 verifyEmail: false
 resetPasswordAllowed: false
 
+# Sessions end after 5 days without use, and after 7 days in any case. The idle
+# limit applies to every application in the realm.
+ssoSessionIdleTimeout: 432000
+ssoSessionMaxLifespan: 604800
+
 # ── Brute force and password policy ──────────────────────────────────────────
 # bruteForceProtected is already true on the live realm, with failureFactor 30
 # and maxFailureWaitSeconds 900 -- read directly out of realm_attribute, since
@@ -375,7 +380,6 @@ clients:
       - https://lakehouse.homelab.data-harness.org/oauth2/callback
       - https://canary.homelab.data-harness.org/oauth2/callback
       - https://hubble.homelab.data-harness.org/oauth2/callback
-      - https://sre-agent.homelab.data-harness.org/oauth2/callback
       - https://cao-sre.homelab.data-harness.org/oauth2/callback
     webOrigins:
       - https://screener.homelab.data-harness.org
@@ -383,7 +387,6 @@ clients:
       - https://lakehouse.homelab.data-harness.org
       - https://canary.homelab.data-harness.org
       - https://hubble.homelab.data-harness.org
-      - https://sre-agent.homelab.data-harness.org
       - https://cao-sre.homelab.data-harness.org
     secret: $(env:EDGE_CLIENT_SECRET)
     # Scope lists ARE declared for this client, unlike the others, and both are

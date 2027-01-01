@@ -1,7 +1,6 @@
 # CAO SRE crews for screener and infrastructure alerts
 
-This PoC is independent of the existing `sre-agent` API, Holmes worker,
-proposer, dashboard, scan and namespace. It has its own `cao-sre` namespace,
+It has its own `cao-sre` namespace,
 ServiceAccount, network policy, state volume and SOPS-encrypted GHCR pull
 Secret. The optional OpenCode model is free and requires no model API key.
 
@@ -14,8 +13,8 @@ credential changes.
 
 ## Runtime
 
-CAO 2.5.0, OpenCode 1.19.4, and Codex CLI 0.165.0 are pinned in
-[Dockerfile](Dockerfile). CAO runs
+The CAO, OpenCode and Codex CLI versions are pinned in
+[Dockerfile](Dockerfile) and updated by Renovate. CAO runs
 as one non-root pod with a 2 GiB Longhorn state volume. It mounts the GitOps
 profile, flow, runbook and Python collector from a generated ConfigMap. The
 terminal transcript retention worker checks every ten minutes and trims any
@@ -135,7 +134,8 @@ controller waits five minutes after a recorded connection failure or five
 hours after a usage-window failure, then resumes the journaled run only if the
 overall runtime limit has not elapsed. It checks
 bounded terminal logs when CAO's failed-run status omits the provider's quota
-message. RCA has a 600-second step timeout; the controller still cancels a run
+message. RCA has a 600-second step timeout, repair and retrospect turns have
+180 seconds; the controller still cancels a run
 that remains active at 20 minutes, including its in-flight terminal. It allows
 three attempts within that deadline. Unknown failures and expired runs go to
 `needs_review`. If the journal is unavailable, the controller retains the
@@ -155,9 +155,25 @@ failure records the stage and reason in the queue.
 CAO's native self-learning is enabled for this repeated workflow. Once the RCA
 handoff validates, the workflow writes one redacted, replay-safe outcome to
 CAO's SQLite outcome store and hands its session to the built-in retrospector.
-The retrospector may store an evidence-based investigation lesson in
-`screener-rca-codex` agent memory; it can also store none. CAO recalls relevant
-lessons for later agent sessions. The former custom lesson files are removed.
+The retrospector may store an evidence-based investigation lesson in the RCA
+agent's memory; it can also store none.
+
+### Lesson approval
+
+No agent decides what it learns. A stored lesson reaches an investigation only
+after the maintainer approved that exact text in
+[lesson-decisions.json](runtime/lesson-decisions.json), which lists approved and
+denied lessons by fingerprint. The file is mounted read-only, so a change goes
+through a pull request, and a rewritten lesson counts as a new one. The crew
+workflow adds the approved lessons to the agent's prompt; CAO's own v2 injection
+stays off. Before a run starts, the controller moves global and project notes,
+which CAO would add on its own, out of its memory into `/home/cao/lessons-held`.
+To see what waits for a decision:
+
+```sh
+kubectl -n cao-sre exec deploy/cao-sre -- python3 /config/lessons.py
+```
+
 The separate deterministic recovery check stores only counters: a confirmed
 RCA cause appears as `verified_prior_causes` in a later packet only after two
 complete observations find its symptom absent. The cause and evidence are read
@@ -197,6 +213,14 @@ list is omitted from Codex profiles because those CAO tool names do not map to
 Codex tools and CAO cannot enforce this list for Codex. The same pod user can
 access both harnesses' credentials.
 
+## Workflow approval
+
+CAO 2.7.0 and later run a script workflow only after its plan is approved. The
+maintainer turned this off (`workflow.require_approval` is `false`, set by the
+entrypoint): the crew scripts reach the pod through reviewed pull requests, and
+agents run as the same user as CAO, so the step would not hold them back. Lessons
+have their own approval, described above.
+
 ## Build and deployment
 
 1. The included `.github/workflows/cao-sre-image.yml` builds the image and
@@ -208,8 +232,8 @@ access both harnesses' credentials.
    docker push ghcr.io/bibatwork/cao-sre:poc-1
    ```
 
-   Builds on `ops/talos_linux` are tagged `v1.0.<run number>`. Renovate lists a
-   newer version on its Dependency Dashboard and raises it once approved.
+   Builds on `ops/talos_linux` are tagged `v1.0.<run number>`. Renovate raises a
+   newer version as a pull request and merges it once its checks pass.
 
 2. The version and digest are pinned in `workloads.yaml` and `pr-worker.yaml`; the Deployment uses the
    independent `ghcr-pull` Secret in `cao-sre` to pull it. Reconcile through
