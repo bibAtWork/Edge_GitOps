@@ -24,13 +24,14 @@ rollback and the settings' meaning are described in the application's own `docs/
 
 ## The daily run
 
-The CronJob starts at 07:30 Europe/Berlin and ends itself after 180 minutes. A full run with 1433 companies
-loaded took 68 minutes and 607 MiB at most (2027-01-01); each run adds up to 200 companies until all are
-loaded. Yahoo limits how much one session may ask, so the application starts a new one for every download of
-prices; if Yahoo refuses anyway, the run fails and the next one is the retry. A failed run keeps what earlier
-runs stored.
+The CronJob starts at 07:30 Europe/Berlin and takes every company that is due, in blocks with pauses
+between them, so a day with many due companies takes hours. Its limit of 22 hours only ends a hung run. With
+1433 companies loaded a run of the earlier version took 68 minutes and 607 MiB at most (2027-01-01). Yahoo
+limits how much one session may ask, so the application starts a new one for every block and download of
+prices. Each company is stored as it is read: if Yahoo refuses anyway, the run fails, keeps what it read and
+the next one asks for the rest.
 
-A failed run is reported like any failed Job. `ValueScreenerRunMissing` fires after 26 hours without a
+A failed run is reported like any failed Job. `ValueScreenerRunMissing` fires after 36 hours without a
 successful run, and the function check asks the web pod's `/health` every minute.
 
 ## Who may open it
@@ -47,7 +48,9 @@ blocked one shows as a failed source; find the name in the Hubble drops of the j
 
 The Secret `value-screener-settings` holds `value-screener.toml` (the funds followed and any `[daily_run]`
 limits) and `sec-contact-email`, the address sent to the SEC. Change it with `sops` and the offline age key.
-If you raise `daily_run.time_limit_minutes`, raise the CronJob's `activeDeadlineSeconds` with it.
+If you raise `daily_run.time_limit_minutes`, raise the CronJob's `activeDeadlineSeconds` with it. Going back
+to v0.1.4 needs `time_limit_minutes = 180`, the deadline of 11100 seconds and the 26 hour alert again:
+revert the change that brought v0.2.0.
 
 ## The archive credential
 

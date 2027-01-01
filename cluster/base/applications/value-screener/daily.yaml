@@ -13,9 +13,9 @@ spec:
     spec:
       # The next run is the retry.
       backoffLimit: 0
-      # Five minutes above the run's own limit (daily_run.time_limit_minutes, 180).
-      # Measured: 68 minutes with 1433 companies loaded.
-      activeDeadlineSeconds: 11100
+      # Five minutes above the run's own limit (daily_run.time_limit_minutes, 1320 unless set).
+      # That limit only ends a hung run: a run takes every company that is due.
+      activeDeadlineSeconds: 79500
       template:
         metadata:
           labels:
