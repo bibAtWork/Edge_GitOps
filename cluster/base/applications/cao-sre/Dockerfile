@@ -6,7 +6,7 @@ ARG CAO_VERSION=2.7.0
 # renovate: datasource=npm depName=opencode-ai
 ARG OPENCODE_VERSION=1.19.6
 # renovate: datasource=npm depName=@openai/codex
-ARG CODEX_VERSION=0.165.0
+ARG CODEX_VERSION=0.180.0
 # renovate: datasource=pypi depName=setuptools
 ARG SETUPTOOLS_VERSION=84.2.1
 
