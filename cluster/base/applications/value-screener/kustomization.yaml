@@ -11,4 +11,4 @@ resources:
 images:
 - name: ghcr.io/bibatwork/value-screener
   # One immutable image for the pages, their migration and the daily run.
-  newTag: v0.1.3@sha256:0930f68bfedd7f77d06c4e76443511fd7aef2e267ff7fddf54911d69e7e84664
+  newTag: v0.1.4@sha256:adac006b693e4a7724a5c08e9f2a1ed8fac7fb1206213712b72c5fbf38690784
