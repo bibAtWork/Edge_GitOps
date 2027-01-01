@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 import github_app
+import lesson_report
 import lessons
 import recovery
 
@@ -56,21 +57,16 @@ class GraphQLError(Exception):
         self.types = {error.get("type") for error in errors}
 
 
-def plain(value):
-    """A name an agent chose, made safe to put in the issue's markdown."""
-    return " ".join(re.sub(r"[^A-Za-z0-9._/-]", " ", value).split())
-
-
 def describe(name):
     """A lesson's title and the agent it affects."""
     parts = name.split("/")
     if parts[0] == "agent":
-        agent = plain(parts[1])
+        agent = lessons.plain(parts[1])
         who = (f"{AGENTS[parts[1]]} ({agent})" if parts[1] in AGENTS
                else f"{agent} (the crews do not use it)")
     else:
         who = "all agents" if parts[0] == "global" else "all agents (project note)"
-    return plain(parts[-1].replace("-", " ")), who
+    return lessons.title(name), who
 
 
 def parse(body):
@@ -161,7 +157,7 @@ def _entry(item, ticked):
     mark = item["fingerprint"]
     archives = " · ".join(describe(name)[0] for name in item.get("replaces", []))
     archives = f"\n**Approving this archives:** {archives}" if archives else ""
-    return (f"### {title}\n**Agent:** {who}\n**Written:** {plain(item['written'][:10])}{archives}\n\n"
+    return (f"### {title}\n**Agent:** {who}\n**Written:** {lessons.plain(item['written'][:10])}{archives}\n\n"
             f"{_box('approve', mark, ticked)}{_box('reject', mark, ticked)}\n"
             # One line of escaped HTML: nothing an agent wrote can become a box.
             f"<details><summary>Full text</summary><blockquote>{text}</blockquote></details>\n\n")
@@ -176,16 +172,9 @@ def last_consolidation(home):
         return None
 
 
-def _read(path, home):
-    """JSON from the state volume. Agents write there, so no links out of it."""
-    if path.is_symlink() or not path.resolve().is_relative_to(home.resolve()):
-        raise ValueError("outside the state volume")
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
 def _result(home, incident):
     try:
-        status = recovery.status_of(_read(home / "recovery" / f"{incident}.json", home))
+        status = recovery.status_of(lessons.read_state(home / "recovery" / f"{incident}.json", home))
     except (OSError, ValueError, AttributeError):
         return None
     return status if status in RESULTS else None
@@ -199,7 +188,7 @@ def usage(home):
         if not match:
             continue
         try:
-            for mark in _read(path, home):
+            for mark in lessons.read_state(path, home):
                 received.setdefault(mark, set()).add(match.group(1))
         except (OSError, ValueError, TypeError):
             continue
@@ -404,6 +393,11 @@ class ConfigMapStore:
     def write(self, key, value):
         self._call("PATCH", {"data": {key: json.dumps(value, indent=2, sort_keys=True)}})
 
+    def reported(self):
+        """The investigations already commented on, or None before the first report."""
+        value = (self._call("GET").get("data") or {}).get(lesson_report.REPORTS_KEY)
+        return None if value is None else json.loads(value)
+
 
 def graphql_client(token, send=github_app.send):
     def call(query, variables):
@@ -446,6 +440,7 @@ def main(arguments=None, store=None, connect=None):
             dashboard, app = Dashboard(graphql_client(installation.token)), installation.slug
         print(run(dashboard, store, stored, app=app,
                   consolidated=last_consolidation(lessons.HOME), used=usage(lessons.HOME)))
+        print(lesson_report.announce(dashboard, store, lessons.HOME, stored))
     except (github_app.AppError, GraphQLError) as exc:
         # Until the first issue exists, a missing grant is a step left to do, not a failure.
         if state.get("issue") or not not_set_up(exc):

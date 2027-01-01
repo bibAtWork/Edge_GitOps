@@ -405,7 +405,7 @@ class DashboardTests(unittest.TestCase):
             home.mkdir()
             (Path(directory) / "outside.json").write_text("[]", encoding="utf-8")
             with self.assertRaises(ValueError):
-                board._read(home / ".." / "outside.json", home)
+                lessons.read_state(home / ".." / "outside.json", home)
 
     def test_a_damaged_or_foreign_record_of_use_is_ignored(self):
         with tempfile.TemporaryDirectory() as directory:

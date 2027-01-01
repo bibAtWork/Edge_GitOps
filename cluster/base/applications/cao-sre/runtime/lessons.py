@@ -102,6 +102,22 @@ def replaced_by(name, body, found):
     return sorted({f"agent/{parts[1]}/{key}" for key in split_replaces(body)[1]} & set(found) - {name})
 
 
+def plain(value):
+    """A name an agent chose, made safe to put in the issue's markdown."""
+    return " ".join(re.sub(r"[^A-Za-z0-9._/-]", " ", value).split())
+
+
+def title(name):
+    return plain(name.split("/")[-1].replace("-", " "))
+
+
+def read_state(path, home):
+    """JSON from the state volume. Agents write there, so no links out of it."""
+    if path.is_symlink() or not path.resolve().is_relative_to(home.resolve()):
+        raise ValueError("outside the state volume")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def applies_to(name, agent):
     """An agent's own lessons, and the notes meant for every agent."""
     return not name.startswith("agent/") or name.split("/")[1] == agent
