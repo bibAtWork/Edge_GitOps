@@ -273,8 +273,8 @@ class Dashboard:
     FIELDS = ("id number body createdAt lastEditedAt "
               "userContentEdits(first: 100) { nodes { editedAt editor { login } } }")
 
-    def __init__(self, graphql, repository=REPOSITORY):
-        self.graphql = graphql
+    def __init__(self, graphql, repository=REPOSITORY, title=TITLE):
+        self.graphql, self.title = graphql, title
         self.owner, _, self.name = repository.partition("/")
 
     def _repository(self, fields, declare="", **variables):
@@ -301,7 +301,7 @@ class Dashboard:
         nodes = self._repository("issues(first: 50, states: OPEN) "
                                  "{ nodes { number title author { login } } }")["issues"]["nodes"]
         for node in nodes:
-            if node["title"] == TITLE and (node["author"] or {}).get("login") in (app, f"{app}[bot]"):
+            if node["title"] == self.title and (node["author"] or {}).get("login") in (app, f"{app}[bot]"):
                 return self.read(node["number"])
         return None
 
@@ -310,7 +310,7 @@ class Dashboard:
         made = self.graphql(
             "mutation($repository: ID!, $title: String!, $body: String!) { createIssue(input: "
             "{repositoryId: $repository, title: $title, body: $body}) { issue { number createdAt } } }",
-            {"repository": repository, "title": TITLE, "body": body})["createIssue"]["issue"]
+            {"repository": repository, "title": self.title, "body": body})["createIssue"]["issue"]
         return made["number"], made["createdAt"]
 
     def update(self, issue_id, body):
@@ -318,6 +318,12 @@ class Dashboard:
             "mutation($id: ID!, $body: String!) { updateIssue(input: {id: $id, body: $body}) "
             "{ issue { lastEditedAt } } }",
             {"id": issue_id, "body": body})["updateIssue"]["issue"]["lastEditedAt"]
+
+    def comments(self, number):
+        """The text of the latest comments on an issue."""
+        found = self._repository("issue(number: $number) { comments(last: 10) { nodes { body } } }",
+                                 ", $number: Int!", number=number)["issue"]
+        return [node["body"] for node in found["comments"]["nodes"]]
 
     def comment(self, issue_id, text):
         self.graphql("mutation($id: ID!, $body: String!) { addComment(input: "
