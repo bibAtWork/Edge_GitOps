@@ -20,12 +20,14 @@ import json
 import os
 import re
 import ssl
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 import github_app
 import lessons
+import recovery
 
 REPOSITORY = os.environ.get("LESSON_REPOSITORY", "bibAtWork/cao-lessons")
 OWNER = os.environ.get("LESSON_OWNER", "bibAtWork")
@@ -41,6 +43,11 @@ AGENTS = {"infra-rca-codex": "infrastructure investigator",
 TICK = re.compile(
     r"^- \[([ xX])\] [^\n<]*<!-- (approve|reject|revoke):([0-9a-f]{64}) -->[ \t]*$", re.M)
 VERDICTS = {"approve": "approved", "reject": "denied"}
+# The stages that put lessons in front of an investigator.
+SNAPSHOT = re.compile(r"((?:screener|infra)-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8})\.(?:triage|rca)\.json")
+# What became of the symptom, by the recovery record's status; no record means no confirmed cause.
+RESULTS = {"durable": "cause held", "recovered": "recovered, still watched", "recurred": "came back",
+           "pending": "symptom still there", None: "no confirmed cause"}
 
 
 class GraphQLError(Exception):
@@ -169,6 +176,42 @@ def last_consolidation(home):
         return None
 
 
+def _read(path, home):
+    """JSON from the state volume. Agents write there, so no links out of it."""
+    if path.is_symlink() or not path.resolve().is_relative_to(home.resolve()):
+        raise ValueError("outside the state volume")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _result(home, incident):
+    try:
+        status = recovery.status_of(_read(home / "recovery" / f"{incident}.json", home))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return status if status in RESULTS else None
+
+
+def usage(home):
+    """Per lesson version, what became of the investigations that received it."""
+    received = {}
+    for path in (home / "lesson-snapshots").glob("*.json"):
+        match = SNAPSHOT.fullmatch(path.name)
+        if not match:
+            continue
+        try:
+            for mark in _read(path, home):
+                received.setdefault(mark, set()).add(match.group(1))
+        except (OSError, ValueError, TypeError):
+            continue
+    summaries = {}
+    for mark, incidents in received.items():
+        results = Counter(_result(home, incident) for incident in incidents)
+        parts = ", ".join(f"{results[key]} {text}" for key, text in RESULTS.items() if results[key])
+        plural = "" if len(incidents) == 1 else "s"
+        summaries[mark] = f"sent to {len(incidents)} investigation{plural}: {parts}"
+    return summaries
+
+
 def _titles(names, limit=20):
     text = " · ".join(describe(name)[0] for name in names[:limit])
     return text + (f" · and {len(names) - limit} more" if len(names) > limit else "")
@@ -188,7 +231,7 @@ def space_section(found, decided):
     return text + "\n"
 
 
-def render(waiting, decided, ticked=None, consolidated=None, found=None):
+def render(waiting, decided, ticked=None, consolidated=None, found=None, used=None):
     """The issue body. Only the ticks still waiting for their second run are ticked."""
     ticked = ticked or {}
     order = sorted(waiting, key=lambda item: item["lesson"])
@@ -216,11 +259,16 @@ def render(waiting, decided, ticked=None, consolidated=None, found=None):
         rows = sorted((entry["lesson"] if key == "replaced" else entry, mark)
                       for mark, entry in decided.get(key, {}).items())
         body += f"<details><summary>{heading} ({len(rows)})</summary>\n\n"
+        if key == "approved" and used is not None and rows:
+            body += ("Every lesson that fits goes to every investigation, so the results say how "
+                     "things went while it was in use, not that it caused them.\n\n")
         for index, (name, mark) in enumerate(rows):
             title, who = describe(name)
             label = f"take back · {title} · agent: {who}"
             if key == "replaced" and replaced[mark]["by"] in names:
                 label += f" · replaced by {describe(names[replaced[mark]['by']])[0]}"
+            if used is not None and (mark in used or key == "approved"):
+                label += f" · {used.get(mark, 'not used yet')}"
             row = _box("revoke", mark, ticked, label)
             if len(body) + len(row) > BODY_LIMIT:
                 body += f"{len(rows) - index} more are not shown.\n"
@@ -288,7 +336,7 @@ class Dashboard:
                      {"id": issue_id, "body": text})
 
 
-def run(dashboard, store, stored, owner=OWNER, app="", consolidated=None):
+def run(dashboard, store, stored, owner=OWNER, app="", consolidated=None, used=None):
     """Take over the confirmed ticks, then bring the issue up to date. Returns what happened."""
     decided, state = store.read()
     issue = dashboard.read(state["issue"]) if state.get("issue") else None
@@ -304,7 +352,7 @@ def run(dashboard, store, stored, owner=OWNER, app="", consolidated=None):
     held = {mark: actions for mark, actions in ticks.items() if mark not in confirmed}
     changed = apply(decided, confirmed, stored)
     waiting = lessons.waiting(stored, changed)
-    body = render(waiting, changed, held, consolidated, stored)
+    body = render(waiting, changed, held, consolidated, stored, used)
     remember = {mark: sorted(actions) for mark, actions in held.items()}
     summary = f"{len(waiting)} lessons waiting" + (f", {len(held)} ticked once" if held else "")
     if not issue:
@@ -383,7 +431,8 @@ def main(arguments=None, store=None, connect=None):
     if options.preview:
         decided, _ = store.read()
         print(render(lessons.waiting(stored, decided), decided,
-                     consolidated=last_consolidation(lessons.HOME), found=stored))
+                     consolidated=last_consolidation(lessons.HOME), found=stored,
+                     used=usage(lessons.HOME)))
         return 0
     _, state = store.read()
     try:
@@ -396,7 +445,7 @@ def main(arguments=None, store=None, connect=None):
                 return 1
             dashboard, app = Dashboard(graphql_client(installation.token)), installation.slug
         print(run(dashboard, store, stored, app=app,
-                  consolidated=last_consolidation(lessons.HOME)))
+                  consolidated=last_consolidation(lessons.HOME), used=usage(lessons.HOME)))
     except (github_app.AppError, GraphQLError) as exc:
         # Until the first issue exists, a missing grant is a step left to do, not a failure.
         if state.get("issue") or not not_set_up(exc):

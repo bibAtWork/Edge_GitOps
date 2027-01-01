@@ -71,6 +71,7 @@ configMapGenerator:
     files:
       - lesson_dashboard.py=runtime/lesson_dashboard.py
       - lessons.py=runtime/lessons.py
+      - recovery.py=runtime/recovery.py
       - screener_context.py=runtime/screener_context.py
       - github_app.py=../cluster-maintainer/github_app.py
 generatorOptions:
