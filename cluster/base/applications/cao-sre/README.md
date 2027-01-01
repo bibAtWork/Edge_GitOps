@@ -177,7 +177,9 @@ keeps that answer.
 
 The issue also shows how much of each investigator's 8,000 characters the
 approved lessons use, which are left out because newer ones fill it, and which
-are approved but no longer in CAO's memory.
+are approved but no longer in CAO's memory. Each approved lesson says how many
+investigations received it and what became of their symptom. As every lesson that
+fits goes to every investigation, that is no proof that a lesson helped.
 
 Such rules are looked for at most once a week. The crew controller starts the
 `lesson_consolidation` workflow while no investigation is open, and only after a

@@ -363,6 +363,62 @@ class DashboardTests(unittest.TestCase):
                       "  - **Approved but no longer stored:** check state\n", text)
         self.assertNotIn("check state", text.split("screener investigator")[1])
 
+    def investigations(self, home, records):
+        """Each incident received the lesson; those with a status have a recovery record."""
+        for folder in ("lesson-snapshots", "recovery"):
+            (home / folder).mkdir(exist_ok=True)
+        for number, status in enumerate(records):
+            incident = f"infra-20270101T0000{number:02d}Z-0123abcd"
+            for stage in ("rca", "retrospect"):
+                (home / "lesson-snapshots" / f"{incident}.{stage}.json").write_text(
+                    json.dumps([mark()] if stage == "rca" else [mark(), "only-listed"]), encoding="utf-8")
+            if status:
+                (home / "recovery" / f"{incident}.json").write_text(
+                    json.dumps({"status": status}), encoding="utf-8")
+
+    def test_an_approved_lesson_says_who_received_it_and_what_became_of_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.investigations(home, ["durable", "durable", "recurred", "recovered", "pending", None,
+                                       "<!-- approve:x -->"])
+            used = board.usage(home)
+        self.assertEqual(used, {mark(): "sent to 7 investigations: 2 cause held, 1 recovered, still "
+                                        "watched, 1 came back, 1 symptom still there, 2 no confirmed cause"})
+        body = board.render([], {"approved": {mark(): RCA, mark("global/x"): "global/x"},
+                                 "denied": {mark("global/y"): "global/y"}}, used=used)
+        self.assertIn(f"(infra-rca-codex) · sent to 7 investigations: 2 cause held", body)
+        self.assertIn("agent: all agents · not used yet <!-- revoke:", body)
+        self.assertEqual(body.count("not used yet"), 1)
+        self.assertEqual(board.parse(body), {mark(): set(), mark("global/x"): set(), mark("global/y"): set()})
+
+    def test_one_investigation_counts_once_however_many_steps_got_the_lesson(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.investigations(home, [None])
+            (home / "lesson-snapshots" / "infra-20270101T000000Z-0123abcd.triage.json").write_text(
+                json.dumps([mark()]), encoding="utf-8")
+            self.assertEqual(board.usage(home), {mark(): "sent to 1 investigation: 1 no confirmed cause"})
+
+    def test_a_path_that_leads_off_the_state_volume_is_not_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            home.mkdir()
+            (Path(directory) / "outside.json").write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                board._read(home / ".." / "outside.json", home)
+
+    def test_a_damaged_or_foreign_record_of_use_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.investigations(home, [None])
+            snapshots = home / "lesson-snapshots"
+            for name, text in (("notes.json", '["x"]'), ("infra-20270101T010000Z-0123abcd.rca.json", "7"),
+                               ("infra-20270101T020000Z-0123abcd.rca.json", "{")):
+                (snapshots / name).write_text(text, encoding="utf-8")
+            (home / "recovery" / "infra-20270101T000000Z-0123abcd.json").write_text("[1]", encoding="utf-8")
+            self.assertEqual(board.usage(home), {mark(): "sent to 1 investigation: 1 no confirmed cause"})
+            self.assertEqual(board.usage(home / "absent"), {})
+
     def test_new_lessons_are_announced_once(self):
         self.assertEqual(self.github.comments, [])
         self.stored["global/radius"] = [(STAMP, "The radius is wider.")]
